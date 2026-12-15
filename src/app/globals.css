@@ -149,3 +149,6 @@ td .lnk:hover{opacity:1}
 .chev{transform-box:fill-box;transform-origin:center}
 a.btn{text-decoration:none}
 .fab .ava .masc svg{width:34px;height:46px}
+.fx label{cursor:pointer}
+.form-fixa{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:10px 0 14px;border-bottom:1px solid var(--line)}
+.form-fixa label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--muted)}

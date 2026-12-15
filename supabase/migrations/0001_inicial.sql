@@ -33,7 +33,7 @@ create table public.regras (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
   ordem integer not null default 100,
-  padrao text not null check (length(padrao) between 1 and 300),
+  padrao text not null check (length(padrao) between 1 and 2000),
   direcao text check (direcao in ('entrada', 'saida', 'qualquer')),
   fonte text check (fonte in ('conta', 'cartao', 'manual')),
   tipo text,

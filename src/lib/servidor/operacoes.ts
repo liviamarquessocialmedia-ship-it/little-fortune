@@ -165,7 +165,7 @@ export async function gravarImportados(sb: SupabaseClient, ls: Lancamento[], doc
   return { operacaoId: opId, resumo, competencia: principal, novos: ids.length, repetidos: ls.length - ids.length, meses };
 }
 
-const TABELAS = new Set(["lancamentos", "pagamentos_fixos", "orcamento", "movimentos_meta", "regras"]);
+const TABELAS = new Set(["lancamentos", "pagamentos_fixos", "orcamento", "movimentos_meta", "regras", "contas_fixas"]);
 
 export async function desfazer(sb: SupabaseClient, operacaoId: string): Promise<Feito> {
   const op = (await ok(sb.from("operacoes").select("*").eq("id", operacaoId).maybeSingle())) as { id: string; resumo: string; desfazer: Passo[]; desfeita: boolean } | null;
@@ -184,4 +184,40 @@ export async function desfazer(sb: SupabaseClient, operacaoId: string): Promise<
 export async function ultimaOperacao(sb: SupabaseClient): Promise<string | null> {
   const r = (await ok(sb.from("operacoes").select("id").eq("desfeita", false).order("criado_em", { ascending: false }).limit(1).maybeSingle())) as { id: string } | null;
   return r?.id ?? null;
+}
+
+export interface DadosFixa { nome: string; categoria: string; valorCentavos: number; diaVencimento: number; padrao: string | null }
+function validarFixa(d: DadosFixa) {
+  if (!Number.isInteger(d.valorCentavos) || d.valorCentavos < 0 || d.valorCentavos > MAX) throw new Invalido("Valor inválido.");
+  if (!Number.isInteger(d.diaVencimento) || d.diaVencimento < 1 || d.diaVencimento > 31) throw new Invalido("Dia de vencimento inválido.");
+  return { nome: texto(d.nome, 80), categoria: texto(d.categoria, 80), valor_centavos: d.valorCentavos, dia_vencimento: d.diaVencimento, padrao: d.padrao?.trim() ? normDesc(d.padrao.trim()).slice(0, 200) : null };
+}
+
+export async function salvarFixa(sb: SupabaseClient, id: string | null, d: DadosFixa, origem: Origem): Promise<Feito> {
+  const novo = validarFixa(d);
+  if (novo.padrao) { try { new RegExp(novo.padrao); } catch { throw new Invalido("Texto para reconhecer no extrato inválido."); } }
+  if (id) {
+    const antes = (await ok(sb.from("contas_fixas").select("*").eq("id", id).maybeSingle())) as Record<string, unknown> | null;
+    if (!antes) throw new Invalido("Conta fixa não encontrada.");
+    const resumo = `${novo.nome}: ${brl(novo.valor_centavos)}, vence dia ${novo.dia_vencimento}.`;
+    const opId = await abrir(sb, origem, resumo);
+    await ok(sb.from("contas_fixas").update(novo).eq("id", id));
+    await fechar(sb, opId, resumo, [{ acao: "restaurar", tabela: "contas_fixas", linhas: [antes] }]);
+    return { operacaoId: opId, resumo };
+  }
+  const resumo = `Nova conta fixa: ${novo.nome}, ${brl(novo.valor_centavos)}, vence dia ${novo.dia_vencimento}.`;
+  const opId = await abrir(sb, origem, resumo);
+  const r = (await ok(sb.from("contas_fixas").insert({ ...novo, ordem: 50 }).select("id").single())) as { id: string };
+  await fechar(sb, opId, resumo, [{ acao: "apagar", tabela: "contas_fixas", ids: [r.id] }]);
+  return { operacaoId: opId, resumo };
+}
+
+export async function arquivarFixa(sb: SupabaseClient, id: string, origem: Origem): Promise<Feito> {
+  const antes = (await ok(sb.from("contas_fixas").select("*").eq("id", id).maybeSingle())) as Record<string, unknown> | null;
+  if (!antes) throw new Invalido("Conta fixa não encontrada.");
+  const resumo = `${antes.nome} não aparece mais nos gastos fixos.`;
+  const opId = await abrir(sb, origem, resumo);
+  await ok(sb.from("contas_fixas").update({ ativa: false }).eq("id", id));
+  await fechar(sb, opId, resumo, [{ acao: "restaurar", tabela: "contas_fixas", linhas: [antes] }]);
+  return { operacaoId: opId, resumo };
 }

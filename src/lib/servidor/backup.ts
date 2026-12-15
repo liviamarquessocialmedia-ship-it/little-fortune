@@ -12,7 +12,7 @@ export const Backup = z.object({
   versao: z.literal(1),
   perfil: z.object({ titular: z.string().nullable(), modo_discreto: z.boolean().optional(), hora_lembrete: int.optional() }).nullable().optional(),
   regras: z.array(z.object({
-    ordem: int.optional(), padrao: z.string().min(1).max(300), direcao: z.enum(["entrada", "saida", "qualquer"]).nullable().optional(),
+    ordem: int.optional(), padrao: z.string().min(1).max(2000), direcao: z.enum(["entrada", "saida", "qualquer"]).nullable().optional(),
     fonte: z.enum(["conta", "cartao", "manual"]).nullable().optional(), tipo: z.enum(TIPOS).nullable().optional(), categoria: z.string(),
     subcategoria: z.string().nullable().optional(), natureza: z.enum(["fixo", "variavel"]).nullable().optional(), essencial: z.boolean().nullable().optional(),
     a_partir_de: data.nullable().optional(), ate: data.nullable().optional(),

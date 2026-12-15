@@ -355,13 +355,8 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
             <h2>Gastos fixos de {periodoTxt}</h2>
             {mes === ANUAL ? <p className="sub">Escolha um mês para marcar os pagamentos.</p>
               : fixos.length === 0 ? <p className="vazio">Nenhuma conta fixa cadastrada para este mês.</p>
-                : fixos.map((f) => (
-                  <label key={f.conta.id} className="fx">
-                    <input type="checkbox" checked={f.pago} onChange={(e) => agir({ acao: "marcarFixo", contaId: f.conta.id, competencia: meses[0], pago: e.target.checked })} />
-                    <span>{infoCat(f.conta.categoria).emoji} {f.conta.nome}<br /><small className="sub">vence dia {f.conta.diaVencimento}</small></span>
-                    <span className="v">{brl(f.conta.valorCentavos)} <span className={`pill ${f.pago ? "ok" : "no"}`}>{f.pago ? (f.origem === "extrato" ? "pago · visto no extrato" : "pago") : "a pagar"}</span></span>
-                  </label>
-                ))}
+                : fixos.map((f) => <Fixa key={f.conta.id} f={f} competencia={meses[0]} agir={agir} />)}
+            {mes !== ANUAL && <FormFixa agir={agir} />}
             <p className="sub" style={{ marginTop: 10, fontSize: 13 }}>Marque quando pagar, ou diga à Cerejinha: “paguei o apartamento”. Quando o pagamento aparece no extrato, ele é marcado sozinho.</p>
           </div>
         </section>
@@ -428,6 +423,51 @@ function Linha({ l, agir }: { l: Lancamento; agir: (c: Record<string, unknown>) 
         {" "}<button className="lnk" aria-label={`Excluir ${l.descricao}`} title="Excluir" onClick={() => { if (confirm(`Excluir “${l.descricao}”? (dá para desfazer)`)) agir({ acao: "excluir", ids: [l.id] }); }}>×</button>
       </td>
     </tr>
+  );
+}
+
+function Fixa({ f, competencia, agir }: { f: ReturnType<typeof statusFixos>[number]; competencia: string; agir: (c: Record<string, unknown>) => Promise<void> }) {
+  const [editando, setEditando] = useState(false);
+  return (
+    <div className="fx-bloco">
+      <div className="fx">
+        <input type="checkbox" id={`fx-${f.conta.id}`} checked={f.pago} onChange={(e) => agir({ acao: "marcarFixo", contaId: f.conta.id, competencia, pago: e.target.checked })} />
+        <label htmlFor={`fx-${f.conta.id}`}>{infoCat(f.conta.categoria).emoji} {f.conta.nome}<br /><small className="sub">vence dia {f.conta.diaVencimento}</small></label>
+        <span className="v">{brl(f.conta.valorCentavos)} <span className={`pill ${f.pago ? "ok" : "no"}`}>{f.pago ? (f.origem === "extrato" ? "pago · visto no extrato" : "pago") : "a pagar"}</span>
+          {" "}<button className="lnk" onClick={() => setEditando((x) => !x)}>editar</button></span>
+      </div>
+      {editando && <FormFixa agir={agir} conta={f.conta} fechar={() => setEditando(false)} />}
+    </div>
+  );
+}
+
+function FormFixa({ agir, conta, fechar }: { agir: (c: Record<string, unknown>) => Promise<void>; conta?: ReturnType<typeof statusFixos>[number]["conta"]; fechar?: () => void }) {
+  const [aberto, setAberto] = useState(Boolean(conta));
+  const [nome, setNome] = useState(conta?.nome ?? "");
+  const [categoria, setCategoria] = useState(conta?.categoria ?? "Moradia");
+  const [valor, setValor] = useState(conta ? (conta.valorCentavos / 100).toLocaleString("pt-BR") : "");
+  const [dia, setDia] = useState(String(conta?.diaVencimento ?? ""));
+  const [padrao, setPadrao] = useState(conta?.padrao ?? "");
+  if (!aberto) return <button className="lnk" style={{ marginTop: 12 }} onClick={() => setAberto(true)}>＋ Nova conta fixa</button>;
+  const salvar = async () => {
+    const v = Number(valor.replace(/\./g, "").replace(",", "."));
+    if (!nome.trim() || !Number.isFinite(v) || v < 0 || !(+dia >= 1 && +dia <= 31)) return;
+    await agir({ acao: "salvarFixa", id: conta?.id ?? null, nome, categoria, valorCentavos: Math.round(v * 100), diaVencimento: +dia, padrao: padrao || null });
+    if (fechar) fechar(); else { setAberto(false); setNome(""); setValor(""); setDia(""); setPadrao(""); }
+  };
+  return (
+    <form className="form-fixa" onSubmit={(e) => { e.preventDefault(); void salvar(); }}>
+      <label>Nome<input className="sel" value={nome} onChange={(e) => setNome(e.target.value)} required /></label>
+      <label>Categoria<select className="sel" value={categoria} onChange={(e) => setCategoria(e.target.value)}>{NOMES_CATEGORIAS.map((c) => <option key={c} value={c}>{curto(c)}</option>)}</select></label>
+      <label>Valor (R$)<input className="sel" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} required style={{ width: 100 }} /></label>
+      <label>Vence dia<input className="sel" inputMode="numeric" value={dia} onChange={(e) => setDia(e.target.value)} required style={{ width: 60 }} /></label>
+      <label title="Um trecho do nome que aparece no extrato quando você paga (ex.: o nome de quem recebe o Pix). Assim ela é marcada sozinha.">Reconhecer no extrato (opcional)<input className="sel" value={padrao} onChange={(e) => setPadrao(e.target.value)} /></label>
+      <div className="topo-acoes">
+        <button className="btn" style={{ padding: "6px 14px" }}>Salvar</button>
+        <button type="button" className="lnk" onClick={() => (fechar ? fechar() : setAberto(false))}>cancelar</button>
+        {conta && <button type="button" className="lnk" onClick={() => { if (confirm(`Tirar “${conta.nome}” dos gastos fixos? (dá para desfazer)`)) void agir({ acao: "arquivarFixa", id: conta.id }); }}>tirar dos fixos</button>}
+      </div>
+    </form>
   );
 }
 
