@@ -39,3 +39,14 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+!.env.example
+
+# DADOS FINANCEIROS NUNCA ENTRAM NO REPOSITÓRIO
+*.pdf
+*.csv
+*.ofx
+*.xlsx
+/dados/
+/privado/
+/supabase/.temp/
+/supabase/seed.sql
