@@ -62,3 +62,8 @@ export const brl = (c: number, casas: "auto" | 2 = "auto"): string => {
   });
   return (c < 0 ? "−" : "") + "R$ " + s;
 };
+
+/** Data de hoje no horário de Brasília (AAAA-MM-DD). */
+export function hojeBrasil(agora: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(agora);
+}

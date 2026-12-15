@@ -1,0 +1,463 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { Estado } from "@/lib/servidor/dados";
+import { brl, entrada, gasto, TIPOS_CONSUMO, type Lancamento } from "@/lib/dominio";
+import { ANUAL, dicas, mesesDoPeriodo, orcamentoVsGasto, progressoMeta, resumir, statusFixos } from "@/lib/financas";
+import { CINZA, NOMES_CATEGORIAS, curto, infoCat } from "@/lib/categorias";
+import { Mascote, Porquinho, Casinha } from "./Mascote";
+import { Donut, type Fatia } from "./Donut";
+import { Chat, type Acao, type Msg } from "./Chat";
+import { Ajustes } from "./Ajustes";
+
+const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const MESES_LONGOS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+type Aba = "geral" | "lanc" | "fixos" | "orc" | "ajustes";
+type Mes = number | typeof ANUAL;
+const consumo = (l: Lancamento) => (TIPOS_CONSUMO as string[]).includes(l.tipo);
+const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const pct = (p100: number) => (p100 / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+let seq = 0;
+const novoId = () => `l${++seq}`;
+
+const ICONES = {
+  entradas: <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3" /><path d="M3 10h18M16 15h2" /><path d="M6 6l9-3 2 3" /></svg>,
+  despesas: <svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>,
+  saldo: <svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" /><circle cx="15" cy="15" r="5" /></svg>,
+  guardado: <svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" /></svg>,
+};
+
+async function postar<T>(url: string, corpo: unknown): Promise<T> {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erro ?? "Algo deu errado. Tente de novo.");
+  return j as T;
+}
+
+export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { estado: Estado; mascoteUrl: string | null; hoje: string; vapid: string | null; previa?: boolean }) {
+  const router = useRouter();
+  const anoHoje = +hoje.slice(0, 4), mesHoje = +hoje.slice(5, 7);
+  const [ano, setAno] = useState(anoHoje);
+  const [mes, setMes] = useState<Mes>(mesHoje);
+  const [aba, setAba] = useState<Aba>("geral");
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [chatAberto, setChatAberto] = useState(false);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState<{ texto: string; acao?: Acao; erro?: boolean } | null>(null);
+  const [mascote, setMascote] = useState(mascoteUrl);
+  const [busca, setBusca] = useState("");
+  const [limite, setLimite] = useState(300);
+  const [arrastando, setArrastando] = useState(false);
+  const historicoCarregado = useRef(false);
+  const arquivoRef = useRef<HTMLInputElement>(null);
+
+  const atualizar = useCallback(() => router.refresh(), [router]);
+  const irPara = (competencia?: string) => {
+    if (!competencia) return;
+    setAno(+competencia.slice(0, 4)); setMes(+competencia.slice(5, 7));
+  };
+
+  /* ---------- números (sempre calculados pelo código, em centavos) ---------- */
+  const anos = useMemo(() => {
+    const s = new Set<number>([anoHoje, anoHoje + 1]);
+    for (const l of estado.lancamentos) s.add(+l.competencia.slice(0, 4));
+    return [...s].sort();
+  }, [estado.lancamentos, anoHoje]);
+  const meses = useMemo(() => mesesDoPeriodo(ano, mes), [ano, mes]);
+  const r = useMemo(() => resumir(estado.lancamentos, estado.movimentos, meses), [estado, meses]);
+  const ate = meses[meses.length - 1];
+  const competenciaHoje = hoje.slice(0, 7);
+  const fixos = useMemo(() => (mes === ANUAL ? [] : statusFixos(estado.fixas, estado.pagamentos, estado.lancamentos, meses[0])), [estado, mes, meses]);
+  const orc = useMemo(() => orcamentoVsGasto(estado.orcamento, r), [estado.orcamento, r]);
+  const reserva = estado.metas.find((m) => m.tipo === "reserva");
+  const intermediaria = estado.metas.find((m) => m.tipo === "intermediaria");
+  const outrasMetas = estado.metas.filter((m) => m !== reserva && m !== intermediaria);
+
+  const dica = useMemo(() => {
+    const ehHoje = mes !== ANUAL && meses[0] === competenciaHoje;
+    const lista = dicas({ hoje: ehHoje ? hoje : `${meses[0]}-01`, resumoMes: r, orc: estado.orcamento, fixos: ehHoje ? fixos : [], metas: estado.metas, movs: estado.movimentos });
+    if (lista.length) return mes === ANUAL ? lista[0].texto.replace("restante do mês", "restante do ano").replace(" este mês", " este ano") : lista[0].texto;
+    if (!estado.lancamentos.length) return "Me mande seu extrato ou fatura pelo 📎, ou me conte um gasto. Eu organizo tudo aqui no mês certo. ♡";
+    if (!r.lancamentosDoPeriodo.length) return "Ainda não há lançamentos neste período.";
+    return `Tudo dentro do orçamento até aqui. Seu saldo livre ${mes === ANUAL ? "no ano" : "no mês"} é ${brl(r.saldoLivre)}.`;
+  }, [mes, meses, competenciaHoje, hoje, r, estado, fixos]);
+
+  const { fatias, descontos } = useMemo(() => {
+    const pos = r.porCategoria.filter((c) => c.valor > 0);
+    const coloridas: Fatia[] = [];
+    let outras = 0;
+    for (const c of pos) {
+      const cor = infoCat(c.categoria).cor;
+      if (cor) coloridas.push({ nome: curto(c.categoria), valor: c.valor, cor });
+      else outras += c.valor;
+    }
+    if (outras > 0) coloridas.push({ nome: "Outras categorias", valor: outras, cor: CINZA });
+    return { fatias: coloridas, descontos: r.porCategoria.filter((c) => c.valor < 0).reduce((a, c) => a + c.valor, 0) };
+  }, [r]);
+
+  const lancamentos = useMemo(() => {
+    const t = busca.trim().toLowerCase();
+    return [...r.lancamentosDoPeriodo]
+      .filter((l) => !t || l.descricao.toLowerCase().includes(t) || (l.categoria ?? "").toLowerCase().includes(t))
+      .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
+  }, [r, busca]);
+
+  /* ---------- conversa ---------- */
+  const carregarHistorico = useCallback(async () => {
+    if (historicoCarregado.current || previa) return;
+    historicoCarregado.current = true;
+    try {
+      const j = await (await fetch("/api/chat")).json() as { mensagens: { id: string; papel: "usuario" | "assistente"; texto: string; operacao_id: string | null }[]; operacoes: { id: string; resumo: string; desfeita: boolean }[] };
+      const ops = new Map(j.operacoes.map((o) => [o.id, o]));
+      const antigas: Msg[] = j.mensagens.map((m) => {
+        const o = m.operacao_id ? ops.get(m.operacao_id) : undefined;
+        return { id: m.id, papel: m.papel, texto: m.texto, acoes: o ? [{ operacaoId: o.id, resumo: o.resumo, desfeita: o.desfeita }] : undefined };
+      });
+      setMsgs((atual) => [...antigas, ...atual]);
+    } catch { /* sem histórico, segue a conversa */ }
+  }, [previa]);
+
+  useEffect(() => {
+    setMsgs([{ id: novoId(), papel: "assistente", local: true, texto: "Oi, Lívia! Me conte um gasto (“hoje fui no restaurante e gastei R$ 300”), uma conta que você pagou, uma entrada, ou mande seu extrato pelo 📎. Eu atualizo o site na hora, e toda alteração tem o botão “Desfazer”." }]);
+  }, []);
+
+  const abrirChat = () => { setChatAberto(true); void carregarHistorico(); };
+  const bot = (texto: string, acoes?: Acao[]) => setMsgs((m) => [...m, { id: novoId(), papel: "assistente", texto, acoes }]);
+
+  const enviar = async (texto: string) => {
+    setMsgs((m) => [...m, { id: novoId(), papel: "usuario", texto }]);
+    if (previa) { bot("Esta é a prévia com dados fictícios: aqui eu não converso. No site publicado eu respondo e atualizo o painel."); return; }
+    setOcupado(true);
+    try {
+      const j = await postar<{ texto: string; acoes: Acao[] & { competencia?: string }[] }>("/api/chat", { mensagem: texto });
+      bot(j.texto, j.acoes);
+      if (j.acoes.length) {
+        const c = (j.acoes as { competencia?: string }[]).find((a) => a.competencia)?.competencia;
+        irPara(c);
+        atualizar();
+      }
+    } catch (e) {
+      bot(e instanceof Error ? e.message : "Não consegui responder agora.");
+    } finally { setOcupado(false); }
+  };
+
+  const marcarDesfeita = (id: string) => setMsgs((m) => m.map((x) => ({ ...x, acoes: x.acoes?.map((a) => (a.operacaoId === id ? { ...a, desfeita: true } : a)) })));
+  const desfazer = async (a: Acao) => {
+    try {
+      const j = await postar<{ resumo: string }>("/api/acoes", { acao: "desfazer", operacaoId: a.operacaoId });
+      marcarDesfeita(a.operacaoId);
+      setAviso({ texto: j.resumo });
+      atualizar();
+    } catch (e) { setAviso({ texto: e instanceof Error ? e.message : "Não consegui desfazer.", erro: true }); }
+  };
+
+  /** Ações dos botões do painel: mostram o resultado com "Desfazer". */
+  const agir = async (corpo: Record<string, unknown>) => {
+    if (previa) { setAviso({ texto: "Prévia com dados fictícios: nada é gravado.", erro: true }); return; }
+    try {
+      const j = await postar<Acao>("/api/acoes", corpo);
+      setAviso({ texto: j.resumo, acao: j });
+      atualizar();
+    } catch (e) { setAviso({ texto: e instanceof Error ? e.message : "Não deu certo.", erro: true }); }
+  };
+
+  const anexar = async (f: File) => {
+    abrirChat();
+    setMsgs((m) => [...m, { id: novoId(), papel: "usuario", texto: `📎 ${f.name}` }]);
+    if (previa) { bot("Prévia com dados fictícios: o arquivo não foi enviado."); return; }
+    setOcupado(true);
+    try {
+      const fd = new FormData(); fd.append("arquivo", f);
+      const resp = await fetch("/api/importar", { method: "POST", body: fd });
+      const j = await resp.json();
+      if (!resp.ok) throw new Error(j.erro ?? "Não consegui ler o arquivo.");
+      const mesesTxt = (j.meses as string[]).map((c) => `${MESES[+c.slice(5, 7) - 1]}/${c.slice(0, 4)}`).join(", ");
+      bot(`${j.resumo}${mesesTxt ? ` Meses: ${mesesTxt}.` : ""}${j.conferido ? " Conferi os totais com o documento: bateu certinho. ♡" : ""}${j.aviso ? ` ${j.aviso}` : ""}`, j.novos ? [{ operacaoId: j.operacaoId, resumo: `${j.novos} lançamento${j.novos === 1 ? "" : "s"} incluído${j.novos === 1 ? "" : "s"}` }] : undefined);
+      irPara(j.competencia); setAba("lanc");
+      atualizar();
+    } catch (e) {
+      bot(e instanceof Error ? e.message : "Não consegui ler o arquivo.");
+    } finally { setOcupado(false); }
+  };
+
+  useEffect(() => {
+    // no celular a fileira de meses rola de lado: deixa o mês escolhido à vista
+    document.querySelector(".months [aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [mes, ano]);
+  useEffect(() => { if (!aviso) return; const t = setTimeout(() => setAviso(null), 9000); return () => clearTimeout(t); }, [aviso]);
+
+  const conversarSobreDica = () => {
+    abrirChat();
+    bot(`${dica} Se quiser, me peça para ajustar um limite ou para ver onde o dinheiro foi.`);
+  };
+
+  /* ---------- tela ---------- */
+  const periodoTxt = mes === ANUAL ? String(ano) : `${MESES_LONGOS[(mes as number) - 1]} de ${ano}`;
+  const kpis = [
+    { t: "Entradas", v: r.receita, bg: "var(--matcha)", ic: ICONES.entradas, extra: r.entradasPessoas > 0 ? `+ ${brl(r.entradasPessoas)} de pessoas (não é renda)` : null },
+    { t: "Despesas", v: r.consumo, bg: "var(--rose)", ic: ICONES.despesas, extra: null },
+    { t: "Saldo livre", v: r.saldoLivre, bg: "var(--butter)", ic: ICONES.saldo, extra: null },
+    { t: "Guardado", v: r.guardado, bg: "var(--lav)", ic: ICONES.guardado, extra: "nas metas" },
+  ];
+
+  return (
+    <div className="wrap">
+      {previa && <div className="demo" style={{ borderRadius: 12, marginBottom: 12 }}>PRÉVIA LOCAL · todos os valores desta página são FICTÍCIOS</div>}
+      <div className="hero">
+        <div>
+          <div className="brand">Little Fortune ♡</div>
+          <h1>Oi, Lívia!</h1>
+          <p className="sub">Um cantinho para cuidar do seu futuro.</p>
+        </div>
+        <button className="avatar" onClick={() => setAba("ajustes")} title="Trocar a imagem da mascote" aria-label="Trocar a imagem da mascote">
+          <Mascote src={mascote} /><span className="pen">✎</span>
+        </button>
+      </div>
+
+      <div className="years" role="tablist" aria-label="Ano">
+        {anos.map((a) => <button key={a} role="tab" aria-selected={a === ano} onClick={() => setAno(a)}>{a}</button>)}
+      </div>
+      <div className="months" role="tablist" aria-label="Mês">
+        {MESES.map((m, i) => <button key={m} role="tab" aria-selected={mes === i + 1} onClick={() => setMes(i + 1)}>{m}</button>)}
+        <button role="tab" aria-selected={mes === ANUAL} onClick={() => setMes(ANUAL)}>Anual</button>
+      </div>
+
+      <div className="kpis">
+        {kpis.map((k) => (
+          <div key={k.t} className="kpi" style={{ background: k.bg }}>
+            {k.ic}<span>{k.t}</span><b>{brl(k.v)}</b>{k.extra && <small>{k.extra}</small>}
+          </div>
+        ))}
+      </div>
+
+      {reserva && (() => {
+        const p = progressoMeta(reserva, estado.movimentos, ate);
+        return (
+          <div className="card goal">
+            <div style={{ flex: 1 }}>
+              <h3>Minha meta de {reserva.prazo ? reserva.prazo.slice(0, 4) : ano} ♡</h3>
+              <div className="big">{brl(p.acumulado)}</div>
+              <div className="of">de {brl(reserva.alvoCentavos)}</div>
+              <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%` }} /></div>
+              <div className="prow"><span>{pct(p.pct100)}% conquistado</span><b>Faltam {brl(p.falta)}</b></div>
+            </div>
+            <div className="gimg" aria-hidden="true"><Porquinho /></div>
+          </div>
+        );
+      })()}
+      {intermediaria && (() => {
+        const p = progressoMeta(intermediaria, estado.movimentos, ate);
+        const prazo = intermediaria.prazo ? `vence em ${MESES[+intermediaria.prazo.slice(5, 7) - 1].toLowerCase()}/${intermediaria.prazo.slice(0, 4)}` : "";
+        return (
+          <div className="card goal">
+            <div style={{ flex: 1 }}>
+              <h3>Minha intermediária</h3>
+              <div className="big" style={{ fontSize: 24 }}>{brl(p.acumulado)} / {brl(intermediaria.alvoCentavos)}</div>
+              <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%`, background: "var(--bar2)" }} /></div>
+              <div className="prow"><b style={{ fontSize: 14 }}>Faltam {brl(p.falta)}</b><span style={{ fontSize: 14 }}>{prazo}</span></div>
+            </div>
+            <div className="gimg" aria-hidden="true"><Casinha /></div>
+          </div>
+        );
+      })()}
+      {outrasMetas.map((m) => {
+        const p = progressoMeta(m, estado.movimentos, ate);
+        return (
+          <div key={m.id} className="card goal"><div style={{ flex: 1 }}>
+            <h3>{m.nome}</h3>
+            <div className="big" style={{ fontSize: 24 }}>{brl(p.acumulado)} / {brl(m.alvoCentavos)}</div>
+            <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%` }} /></div>
+            <div className="prow"><span>{pct(p.pct100)}%</span><b>Faltam {brl(p.falta)}</b></div>
+          </div></div>
+        );
+      })}
+
+      <div className="tabs" role="tablist" aria-label="Seções">
+        {([["geral", "Visão geral"], ["lanc", "Lançamentos"], ["fixos", "Gastos fixos"], ["orc", "Orçamento"], ["ajustes", "Ajustes"]] as [Aba, string][]).map(([id, nome]) => (
+          <button key={id} role="tab" aria-selected={aba === id} onClick={() => setAba(id)}>{nome}</button>
+        ))}
+      </div>
+
+      {aba === "geral" && (
+        <section className="panel on">
+          <div className="card">
+            <h2>Para onde foi meu dinheiro?</h2>
+            {r.porCategoria.length === 0 ? <p className="vazio">Nenhuma despesa em {periodoTxt}.</p> : (
+              <div className="dgrid">
+                <div>
+                  <Donut fatias={fatias} total={r.consumo} />
+                  {descontos < 0 && <p className="sub" style={{ fontSize: 13, textAlign: "center" }}>Já descontados {brl(-descontos)} de reembolsos e estornos.</p>}
+                </div>
+                <div>
+                  {r.porCategoria.map((c) => {
+                    const info = infoCat(c.categoria);
+                    const itens = r.lancamentosDoPeriodo.filter((l) => consumo(l) && (l.categoria ?? "Outros") === c.categoria).sort((a, b) => gasto(b) - gasto(a));
+                    const on = aberta === c.categoria;
+                    return (
+                      <div key={c.categoria} className={`cat${on ? " open" : ""}`}>
+                        <button aria-expanded={on} onClick={() => setAberta(on ? null : c.categoria)}>
+                          <i className="dot" style={{ background: info.cor ?? CINZA }} />
+                          <span>{info.emoji} {curto(c.categoria)}</span>
+                          <span className={`v${c.valor < 0 ? " neg" : ""}`}>{brl(c.valor)}</span>
+                          <svg className="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+                        </button>
+                        <div className="items">
+                          {itens.slice(0, 40).map((l) => (
+                            <div key={l.id}><span>{dm(l.data)} · {l.descricao}{l.subcategoria ? <small> · {l.subcategoria}</small> : null}</span><span>{brl(gasto(l))}</span></div>
+                          ))}
+                          {itens.length > 40 && <small>+ {itens.length - 40} lançamentos (veja na aba Lançamentos)</small>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="tip">
+            <div className="ava" aria-hidden="true"><Mascote src={mascote} /></div>
+            <div><h4>Um lembrete da sua assistente ♡</h4><p>{dica}</p><button className="ask" onClick={conversarSobreDica}>Conversar com ela</button></div>
+          </div>
+        </section>
+      )}
+
+      {aba === "lanc" && (
+        <section className="panel on">
+          <div className={`card${arrastando ? " drop" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setArrastando(true); }} onDragLeave={() => setArrastando(false)}
+            onDrop={(e) => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) void anexar(f); }}>
+            <div className="upl">
+              <h2 style={{ margin: 0 }}>Lançamentos de {periodoTxt}</h2>
+              <button className="upbtn" onClick={() => arquivoRef.current?.click()}>📎 Enviar extrato ou fatura</button>
+              <input ref={arquivoRef} type="file" accept=".pdf,.csv,.ofx,application/pdf,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void anexar(f); e.target.value = ""; }} />
+            </div>
+            <p className="sub" style={{ fontSize: 13, margin: "0 0 8px" }}>Arraste o arquivo para cá ou toque no botão: PDF do Nubank (extrato e fatura) e do Inter (fatura), ou CSV/OFX. Cada lançamento entra no mês certo e os repetidos são ignorados.</p>
+            <input className="sel" style={{ width: "100%", margin: "4px 0 8px" }} placeholder="Procurar (descrição ou categoria)" value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Procurar lançamentos" />
+            {lancamentos.length === 0 ? <p className="vazio">Nenhum lançamento aqui.</p> : (
+              <div className="scroll">
+                <table>
+                  <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Origem</th><th className="n">Valor</th></tr></thead>
+                  <tbody>
+                    {lancamentos.slice(0, limite).map((l) => <Linha key={l.id} l={l} agir={agir} />)}
+                  </tbody>
+                </table>
+                {lancamentos.length > limite && <button className="ask lnk" style={{ marginTop: 10 }} onClick={() => setLimite((x) => x + 300)}>Mostrar mais ({lancamentos.length - limite})</button>}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {aba === "fixos" && (
+        <section className="panel on">
+          <div className="card">
+            <h2>Gastos fixos de {periodoTxt}</h2>
+            {mes === ANUAL ? <p className="sub">Escolha um mês para marcar os pagamentos.</p>
+              : fixos.length === 0 ? <p className="vazio">Nenhuma conta fixa cadastrada para este mês.</p>
+                : fixos.map((f) => (
+                  <label key={f.conta.id} className="fx">
+                    <input type="checkbox" checked={f.pago} onChange={(e) => agir({ acao: "marcarFixo", contaId: f.conta.id, competencia: meses[0], pago: e.target.checked })} />
+                    <span>{infoCat(f.conta.categoria).emoji} {f.conta.nome}<br /><small className="sub">vence dia {f.conta.diaVencimento}</small></span>
+                    <span className="v">{brl(f.conta.valorCentavos)} <span className={`pill ${f.pago ? "ok" : "no"}`}>{f.pago ? (f.origem === "extrato" ? "pago · visto no extrato" : "pago") : "a pagar"}</span></span>
+                  </label>
+                ))}
+            <p className="sub" style={{ marginTop: 10, fontSize: 13 }}>Marque quando pagar, ou diga à Cerejinha: “paguei o apartamento”. Quando o pagamento aparece no extrato, ele é marcado sozinho.</p>
+          </div>
+        </section>
+      )}
+
+      {aba === "orc" && (
+        <section className="panel on">
+          <div className="card">
+            <h2>Orçamento × gasto · {periodoTxt}</h2>
+            {orc.length === 0 && <p className="vazio">Nenhum limite definido ainda. Toque em “definir limite” numa categoria abaixo, ou peça à Cerejinha.</p>}
+            {orc.map((o) => <Orc key={o.categoria} categoria={o.categoria} gasto={o.gasto} limite={o.limite} anual={mes === ANUAL} agir={agir} />)}
+            {r.porCategoria.filter((c) => c.valor > 0 && !orc.some((o) => o.categoria === c.categoria)).map((c) => (
+              <Orc key={c.categoria} categoria={c.categoria} gasto={c.valor} limite={null} anual={mes === ANUAL} agir={agir} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {aba === "ajustes" && (
+        <section className="panel on">
+          <Ajustes previa={previa} vapid={vapid} modoDiscreto={estado.perfil.modoDiscreto} mascote={mascote} setMascote={setMascote} agir={agir} atualizar={atualizar} avisar={(t, erro) => setAviso({ texto: t, erro })} />
+        </section>
+      )}
+
+      {aviso && (
+        <div className={`aviso${aviso.erro ? " erro-aviso" : ""}`} role="status">
+          {aviso.erro ? "" : "✓ "}{aviso.texto}
+          {aviso.acao?.operacaoId && <> · <button className="undo" onClick={() => { void desfazer(aviso.acao!); setAviso(null); }}>Desfazer</button></>}
+          <button className="fechar-aviso" aria-label="Fechar aviso" onClick={() => setAviso(null)}>×</button>
+        </div>
+      )}
+
+      <Chat aberto={chatAberto} abrir={abrirChat} fechar={() => setChatAberto(false)} mascote={mascote} msgs={msgs} ocupado={ocupado}
+        enviar={(t) => void enviar(t)} desfazer={(a) => void desfazer(a)} anexar={(f) => void anexar(f)} />
+    </div>
+  );
+}
+
+function Linha({ l, agir }: { l: Lancamento; agir: (c: Record<string, unknown>) => void }) {
+  const ehConsumo = consumo(l);
+  const ehEntrada = ["receita", "entrada_pessoas", "emprestimo_recebido", "resgate"].includes(l.tipo);
+  const valor = ehConsumo ? gasto(l) : ehEntrada ? entrada(l) : null;
+  const nota: Record<string, string> = {
+    receita: "entrada", entrada_pessoas: "entrada de pessoas", transferencia_interna: "entre suas contas", pagamento_fatura: "pagamento de fatura",
+    pagamento_recebido_cartao: "pagamento de fatura", contabil: "ajuste do banco", pix_no_credito: "Pix no crédito", aporte: "aplicação", resgate: "resgate",
+    emprestimo_pagamento: "empréstimo", emprestimo_recebido: "empréstimo", investimento_negocio: "investimento no negócio", credito_cartao_para_conta: "crédito do cartão",
+  };
+  const cats = l.categoria && !NOMES_CATEGORIAS.includes(l.categoria) ? [...NOMES_CATEGORIAS, l.categoria] : NOMES_CATEGORIAS;
+  return (
+    <tr style={ehConsumo || ehEntrada ? undefined : { color: "var(--muted)" }}>
+      <td>{dm(l.data)}</td>
+      <td>{l.descricao}{l.parcela ? <small className="sub"> · {l.parcela}</small> : null}{l.subcategoria ? <><br /><small className="sub">{l.subcategoria}</small></> : null}</td>
+      <td>
+        {ehConsumo ? (
+          <select className="sel" value={l.categoria ?? "Outros"} aria-label={`Categoria de ${l.descricao}`}
+            onChange={(e) => agir({ acao: "recategorizar", ids: [l.id], categoria: e.target.value, subcategoria: null })}>
+            {cats.map((c) => <option key={c} value={c}>{infoCat(c).emoji} {curto(c)}</option>)}
+          </select>
+        ) : <span className="pill">{nota[l.tipo] ?? l.tipo}</span>}
+      </td>
+      <td><span className="pill">{l.origem.length > 28 ? l.origem.slice(0, 26) + "…" : l.origem}</span></td>
+      <td className={`n${valor != null && (valor < 0 || ehEntrada) ? " neg" : ""}`}>
+        {valor == null ? brl(Math.abs(l.valorCentavos)) : ehEntrada ? `+${brl(valor)}` : brl(valor)}
+        {" "}<button className="lnk" aria-label={`Excluir ${l.descricao}`} title="Excluir" onClick={() => { if (confirm(`Excluir “${l.descricao}”? (dá para desfazer)`)) agir({ acao: "excluir", ids: [l.id] }); }}>×</button>
+      </td>
+    </tr>
+  );
+}
+
+function Orc({ categoria, gasto: g, limite, anual, agir }: { categoria: string; gasto: number; limite: number | null; anual: boolean; agir: (c: Record<string, unknown>) => void }) {
+  const [editando, setEditando] = useState(false);
+  const [valor, setValor] = useState("");
+  const info = infoCat(categoria);
+  const salvar = () => {
+    const n = Number(valor.replace(/\./g, "").replace(",", "."));
+    if (!Number.isFinite(n) || n < 0) return;
+    agir({ acao: "definirOrcamento", categoria, limiteCentavos: Math.round(n * 100), competencia: null });
+    setEditando(false);
+  };
+  const p = limite ? Math.min(100, (g * 100) / limite) : 0;
+  return (
+    <div className={`bud${limite != null && g > limite ? " over" : ""}`}>
+      <div className="top">
+        <span>{info.emoji} {curto(categoria)}</span>
+        <span>{brl(g)} {limite != null ? <span className="lim">de {brl(limite)}</span> : null}
+          {" "}<button className="lnk" onClick={() => { setValor(""); setEditando((x) => !x); }}>{limite != null ? "editar" : "definir limite"}</button></span>
+      </div>
+      {limite != null && <div className="track"><div className="fill" style={{ width: `${p}%` }} /></div>}
+      {editando && (
+        <form className="topo-acoes" onSubmit={(e) => { e.preventDefault(); salvar(); }}>
+          <label className="sub" style={{ fontSize: 13 }}>Limite por mês (R$){anual ? " · vale para todos os meses" : ""}</label>
+          <input className="sel" inputMode="decimal" autoFocus value={valor} onChange={(e) => setValor(e.target.value)} placeholder="ex.: 350" style={{ width: 110 }} />
+          <button className="btn" style={{ padding: "6px 14px" }}>Salvar</button>
+        </form>
+      )}
+    </div>
+  );
+}
+

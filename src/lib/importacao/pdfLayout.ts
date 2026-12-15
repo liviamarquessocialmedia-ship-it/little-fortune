@@ -18,7 +18,7 @@ export function limparPdf(buf: Uint8Array): Uint8Array {
 }
 
 export async function pdfParaTextoLayout(dados: Uint8Array, opts: { colunaPt?: number } = {}): Promise<string> {
-  const tarefa = getDocument({ data: limparPdf(dados), useSystemFonts: false, isEvalSupported: false, disableFontFace: true, verbosity: 0 });
+  const tarefa = getDocument({ data: limparPdf(dados), useSystemFonts: false, disableFontFace: true, verbosity: 0 });
   const pdf = await tarefa.promise;
   const paginas: string[] = [];
   for (let p = 1; p <= pdf.numPages; p++) {

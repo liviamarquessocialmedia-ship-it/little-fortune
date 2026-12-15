@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "previa": "LF_PREVIA=1 next dev -p 3100"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
@@ -17,6 +18,7 @@
     "pdfjs-dist": "^6.5.438",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "server-only": "^0.0.1",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
