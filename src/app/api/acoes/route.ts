@@ -10,7 +10,8 @@ const Corpo = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("definirOrcamento"), categoria: z.string(), limiteCentavos: z.number().int(), competencia: z.string().nullable() }),
   z.object({ acao: z.literal("recategorizar"), ids: z.array(uuid).min(1).max(200), categoria: z.string(), subcategoria: z.string().nullable(), tipo: z.enum(TIPOS).nullable().optional() }),
   z.object({ acao: z.literal("excluir"), ids: z.array(uuid).min(1).max(200) }),
-  z.object({ acao: z.literal("guardarNaMeta"), metaId: uuid, valorCentavos: z.number().int(), data: z.string() }),
+  z.object({ acao: z.literal("guardarNaMeta"), metaId: uuid, valorCentavos: z.number().int(), data: z.string(), retirar: z.boolean().optional() }),
+  z.object({ acao: z.literal("salvarMeta"), id: uuid.nullable(), nome: z.string(), alvoCentavos: z.number().int(), prazo: z.string().nullable() }),
   z.object({ acao: z.literal("desfazer"), operacaoId: uuid }),
   z.object({ acao: z.literal("modoDiscreto"), ativo: z.boolean() }),
   z.object({ acao: z.literal("salvarFixa"), id: uuid.nullable(), nome: z.string(), categoria: z.string(), valorCentavos: z.number().int(), diaVencimento: z.number().int(), padrao: z.string().nullable() }),
@@ -34,7 +35,8 @@ export async function POST(req: Request) {
       case "definirOrcamento": feito = await op.definirOrcamento(sb, c.categoria, c.limiteCentavos, c.competencia, "manual"); break;
       case "recategorizar": feito = await op.recategorizar(sb, c.ids, { categoria: c.categoria, subcategoria: c.subcategoria, tipo: c.tipo ?? null }, "manual"); break;
       case "excluir": feito = await op.excluirLancamentos(sb, c.ids, "manual"); break;
-      case "guardarNaMeta": feito = await op.guardarNaMeta(sb, c.metaId, c.valorCentavos, c.data, "manual"); break;
+      case "guardarNaMeta": feito = await op.guardarNaMeta(sb, c.metaId, c.valorCentavos, c.data, "manual", c.retirar ?? false); break;
+      case "salvarMeta": feito = await op.salvarMeta(sb, c.id, c, "manual"); break;
       case "salvarFixa": feito = await op.salvarFixa(sb, c.id, c, "manual"); break;
       case "arquivarFixa": feito = await op.arquivarFixa(sb, c.id, "manual"); break;
       case "desfazer": feito = await op.desfazer(sb, c.operacaoId); break;

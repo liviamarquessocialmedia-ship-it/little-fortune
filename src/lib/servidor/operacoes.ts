@@ -103,13 +103,13 @@ export async function definirOrcamento(sb: SupabaseClient, categoria: string, li
   return { operacaoId: opId, resumo };
 }
 
-export async function guardarNaMeta(sb: SupabaseClient, metaId: string, valor: number, data: string, origem: Origem): Promise<Feito> {
+export async function guardarNaMeta(sb: SupabaseClient, metaId: string, valor: number, data: string, origem: Origem, retirar = false): Promise<Feito> {
   const v = validarValor(valor), d = validarData(data);
   const meta = (await ok(sb.from("metas").select("id,nome").eq("id", metaId).maybeSingle())) as { id: string; nome: string } | null;
   if (!meta) throw new Invalido("Meta não encontrada.");
-  const resumo = `${brl(v)} guardados em “${meta.nome}” (${dm(d)}).`;
+  const resumo = retirar ? `${brl(v)} retirados de “${meta.nome}” (${dm(d)}).` : `${brl(v)} guardados em “${meta.nome}” (${dm(d)}).`;
   const opId = await abrir(sb, origem, resumo);
-  const r = (await ok(sb.from("movimentos_meta").insert({ meta_id: metaId, data: d, valor_centavos: v, origem, operacao_id: opId }).select("id").single())) as { id: string };
+  const r = (await ok(sb.from("movimentos_meta").insert({ meta_id: metaId, data: d, valor_centavos: retirar ? -v : v, origem, operacao_id: opId }).select("id").single())) as { id: string };
   await fechar(sb, opId, resumo, [{ acao: "apagar", tabela: "movimentos_meta", ids: [r.id] }]);
   return { operacaoId: opId, resumo, competencia: d.slice(0, 7) };
 }
@@ -165,7 +165,7 @@ export async function gravarImportados(sb: SupabaseClient, ls: Lancamento[], doc
   return { operacaoId: opId, resumo, competencia: principal, novos: ids.length, repetidos: ls.length - ids.length, meses };
 }
 
-const TABELAS = new Set(["lancamentos", "pagamentos_fixos", "orcamento", "movimentos_meta", "regras", "contas_fixas"]);
+const TABELAS = new Set(["lancamentos", "pagamentos_fixos", "orcamento", "movimentos_meta", "regras", "contas_fixas", "metas"]);
 
 export async function desfazer(sb: SupabaseClient, operacaoId: string): Promise<Feito> {
   const op = (await ok(sb.from("operacoes").select("*").eq("id", operacaoId).maybeSingle())) as { id: string; resumo: string; desfazer: Passo[]; desfeita: boolean } | null;
@@ -219,5 +219,29 @@ export async function arquivarFixa(sb: SupabaseClient, id: string, origem: Orige
   const opId = await abrir(sb, origem, resumo);
   await ok(sb.from("contas_fixas").update({ ativa: false }).eq("id", id));
   await fechar(sb, opId, resumo, [{ acao: "restaurar", tabela: "contas_fixas", linhas: [antes] }]);
+  return { operacaoId: opId, resumo };
+}
+
+export interface DadosMeta { nome: string; alvoCentavos: number; prazo: string | null }
+
+/** Cria (id nulo) ou ajusta uma meta: nome, valor e prazo. O tipo (meta do ano / intermediária) não muda. */
+export async function salvarMeta(sb: SupabaseClient, id: string | null, d: DadosMeta, origem: Origem): Promise<Feito> {
+  const alvo = validarValor(d.alvoCentavos);
+  const prazo = d.prazo ? validarData(d.prazo) : null;
+  const nome = texto(d.nome, 60);
+  const prazoTxt = prazo ? `, até ${dm(prazo)}` : "";
+  if (id) {
+    const antes = (await ok(sb.from("metas").select("*").eq("id", id).maybeSingle())) as Record<string, unknown> | null;
+    if (!antes) throw new Invalido("Meta não encontrada.");
+    const resumo = `Meta “${nome}”: ${brl(alvo)}${prazoTxt}${Number(antes.alvo_centavos) !== alvo ? ` (antes ${brl(Number(antes.alvo_centavos))})` : ""}.`;
+    const opId = await abrir(sb, origem, resumo);
+    await ok(sb.from("metas").update({ nome, alvo_centavos: alvo, prazo }).eq("id", id));
+    await fechar(sb, opId, resumo, [{ acao: "restaurar", tabela: "metas", linhas: [antes] }]);
+    return { operacaoId: opId, resumo };
+  }
+  const resumo = `Nova meta “${nome}”: ${brl(alvo)}${prazoTxt}.`;
+  const opId = await abrir(sb, origem, resumo);
+  const r = (await ok(sb.from("metas").insert({ nome, tipo: "outra", alvo_centavos: alvo, prazo, ordem: 10 }).select("id").single())) as { id: string };
+  await fechar(sb, opId, resumo, [{ acao: "apagar", tabela: "metas", ids: [r.id] }]);
   return { operacaoId: opId, resumo };
 }

@@ -108,6 +108,25 @@ e = await carregarEstado(sa);
 confere("guardar na meta", resumir(e.lancamentos, e.movimentos, dez).guardado === 80000 + 20000, gm.resumo);
 await op.desfazer(sa, gm.operacaoId);
 
+// 8b. metas: ajustar valor/prazo, desfazer, retirada e meta nova
+const reserva = e.metas.find((m) => m.tipo === "reserva")!;
+const am = await op.salvarMeta(sa, reserva.id, { nome: reserva.nome, alvoCentavos: 1000000, prazo: "2027-12-31" }, "chat");
+e = await carregarEstado(sa);
+confere("ajustar meta para R$ 10.000", e.metas.find((m) => m.id === reserva.id)!.alvoCentavos === 1000000, am.resumo);
+await op.desfazer(sa, am.operacaoId);
+e = await carregarEstado(sa);
+confere("desfazer ajuste da meta volta a R$ 8.000", e.metas.find((m) => m.id === reserva.id)!.alvoCentavos === 800000);
+const rt = await op.guardarNaMeta(sa, reserva.id, 10000, hoje, "manual", true);
+e = await carregarEstado(sa);
+confere("retirada diminui o guardado", resumir(e.lancamentos, e.movimentos, dez).guardado === 80000 - 10000, rt.resumo);
+await op.desfazer(sa, rt.operacaoId);
+const nm = await op.salvarMeta(sa, null, { nome: "Viagem", alvoCentavos: 300000, prazo: "2027-07-31" }, "chat");
+e = await carregarEstado(sa);
+confere("criar meta nova", e.metas.some((m) => m.nome === "Viagem" && m.tipo === "outra"), nm.resumo);
+await op.desfazer(sa, nm.operacaoId);
+e = await carregarEstado(sa);
+confere("desfazer meta nova", !e.metas.some((m) => m.nome === "Viagem"));
+
 // 9. importação de extrato CSV fictício: entra no mês certo, repetidos ignorados, desfazer
 const csv = "Data,Valor,Identificador,Descrição\n02/11/2026,-45.90,a1,Compra no débito - Padaria Fictícia\n03/11/2026,-12.00,a2,Compra no débito - Café Fictício\n";
 const ls = normalizar("conta_nubank", lerCSV(csv).linhas, { regrasPessoais: [], titular: "FULANA DE TESTE" }, "extrato-ficticio.csv");

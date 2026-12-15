@@ -231,47 +231,10 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
         ))}
       </div>
 
-      {reserva && (() => {
-        const p = progressoMeta(reserva, estado.movimentos, ate);
-        return (
-          <div className="card goal">
-            <div style={{ flex: 1 }}>
-              <h3>Minha meta de {reserva.prazo ? reserva.prazo.slice(0, 4) : ano} ♡</h3>
-              <div className="big">{brl(p.acumulado)}</div>
-              <div className="of">de {brl(reserva.alvoCentavos)}</div>
-              <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%` }} /></div>
-              <div className="prow"><span>{pct(p.pct100)}% conquistado</span><b>Faltam {brl(p.falta)}</b></div>
-            </div>
-            <div className="gimg" aria-hidden="true"><Porquinho /></div>
-          </div>
-        );
-      })()}
-      {intermediaria && (() => {
-        const p = progressoMeta(intermediaria, estado.movimentos, ate);
-        const prazo = intermediaria.prazo ? `vence em ${MESES[+intermediaria.prazo.slice(5, 7) - 1].toLowerCase()}/${intermediaria.prazo.slice(0, 4)}` : "";
-        return (
-          <div className="card goal">
-            <div style={{ flex: 1 }}>
-              <h3>Minha intermediária</h3>
-              <div className="big" style={{ fontSize: 24 }}>{brl(p.acumulado)} / {brl(intermediaria.alvoCentavos)}</div>
-              <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%`, background: "var(--bar2)" }} /></div>
-              <div className="prow"><b style={{ fontSize: 14 }}>Faltam {brl(p.falta)}</b><span style={{ fontSize: 14 }}>{prazo}</span></div>
-            </div>
-            <div className="gimg" aria-hidden="true"><Casinha /></div>
-          </div>
-        );
-      })()}
-      {outrasMetas.map((m) => {
-        const p = progressoMeta(m, estado.movimentos, ate);
-        return (
-          <div key={m.id} className="card goal"><div style={{ flex: 1 }}>
-            <h3>{m.nome}</h3>
-            <div className="big" style={{ fontSize: 24 }}>{brl(p.acumulado)} / {brl(m.alvoCentavos)}</div>
-            <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%` }} /></div>
-            <div className="prow"><span>{pct(p.pct100)}%</span><b>Faltam {brl(p.falta)}</b></div>
-          </div></div>
-        );
-      })}
+      {reserva && <MetaCard meta={reserva} variante="reserva" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />}
+      {intermediaria && <MetaCard meta={intermediaria} variante="intermediaria" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />}
+      {outrasMetas.map((m) => <MetaCard key={m.id} meta={m} variante="outra" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />)}
+      <NovaMeta agir={agir} />
 
       <div className="tabs" role="tablist" aria-label="Seções">
         {([["geral", "Visão geral"], ["lanc", "Lançamentos"], ["fixos", "Gastos fixos"], ["orc", "Orçamento"], ["ajustes", "Ajustes"]] as [Aba, string][]).map(([id, nome]) => (
@@ -423,6 +386,95 @@ function Linha({ l, agir }: { l: Lancamento; agir: (c: Record<string, unknown>) 
         {" "}<button className="lnk" aria-label={`Excluir ${l.descricao}`} title="Excluir" onClick={() => { if (confirm(`Excluir “${l.descricao}”? (dá para desfazer)`)) agir({ acao: "excluir", ids: [l.id] }); }}>×</button>
       </td>
     </tr>
+  );
+}
+
+const reais = (t: string) => { const n = Number(t.replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : null; };
+
+function MetaCard({ meta, variante, estado, ate, anoTela, hoje, agir }: {
+  meta: Estado["metas"][number]; variante: "reserva" | "intermediaria" | "outra"; estado: Estado; ate: string; anoTela: number; hoje: string;
+  agir: (c: Record<string, unknown>) => Promise<void>;
+}) {
+  const [modo, setModo] = useState<null | "guardar" | "editar">(null);
+  const p = progressoMeta(meta, estado.movimentos, ate);
+  const prazo = meta.prazo ? `vence em ${MESES[+meta.prazo.slice(5, 7) - 1].toLowerCase()}/${meta.prazo.slice(0, 4)}` : "";
+  const acoes = (
+    <div className="meta-acoes">
+      <button className="lnk" onClick={() => setModo(modo === "guardar" ? null : "guardar")}>＋ Guardar</button>
+      <button className="lnk" onClick={() => setModo(modo === "editar" ? null : "editar")}>editar</button>
+    </div>
+  );
+  return (
+    <div className="card goal-wrap">
+      <div className="goal">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {variante === "reserva" ? (<>
+            <h3>{meta.nome === "Reserva 2027" || meta.nome === "Reserva" ? `Minha meta de ${meta.prazo ? meta.prazo.slice(0, 4) : anoTela} ♡` : `${meta.nome} ♡`}</h3>
+            <div className="big">{brl(p.acumulado)}</div>
+            <div className="of">de {brl(meta.alvoCentavos)}</div>
+            <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%` }} /></div>
+            <div className="prow"><span>{pct(p.pct100)}% conquistado</span><b>Faltam {brl(p.falta)}</b></div>
+          </>) : (<>
+            <h3>{variante === "intermediaria" && meta.nome === "Intermediária" ? "Minha intermediária" : meta.nome}</h3>
+            <div className="big" style={{ fontSize: 24 }}>{brl(p.acumulado)} / {brl(meta.alvoCentavos)}</div>
+            <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%`, background: variante === "intermediaria" ? "var(--bar2)" : undefined }} /></div>
+            <div className="prow"><b style={{ fontSize: 14 }}>Faltam {brl(p.falta)}</b><span style={{ fontSize: 14 }}>{prazo}</span></div>
+          </>)}
+          {acoes}
+        </div>
+        {variante !== "outra" && <div className="gimg" aria-hidden="true">{variante === "reserva" ? <Porquinho /> : <Casinha />}</div>}
+      </div>
+      {modo === "guardar" && <FormGuardar meta={meta} hoje={hoje} agir={agir} fechar={() => setModo(null)} />}
+      {modo === "editar" && <FormMeta meta={meta} agir={agir} fechar={() => setModo(null)} />}
+    </div>
+  );
+}
+
+function FormGuardar({ meta, hoje, agir, fechar }: { meta: Estado["metas"][number]; hoje: string; agir: (c: Record<string, unknown>) => Promise<void>; fechar: () => void }) {
+  const [valor, setValor] = useState("");
+  const [data, setData] = useState(hoje);
+  const [retirar, setRetirar] = useState(false);
+  const salvar = async () => {
+    const v = reais(valor); if (!v) return;
+    await agir({ acao: "guardarNaMeta", metaId: meta.id, valorCentavos: v, data, retirar });
+    fechar();
+  };
+  return (
+    <form className="form-fixa" onSubmit={(e) => { e.preventDefault(); void salvar(); }}>
+      <label>{retirar ? "Quanto você tirou (R$)" : "Quanto você guardou (R$)"}<input className="sel" inputMode="decimal" autoFocus value={valor} onChange={(e) => setValor(e.target.value)} required style={{ width: 120 }} /></label>
+      <label>Dia<input className="sel" type="date" value={data} onChange={(e) => setData(e.target.value)} required /></label>
+      <label className="check"><input type="checkbox" checked={retirar} onChange={(e) => setRetirar(e.target.checked)} /> foi uma retirada</label>
+      <div className="topo-acoes"><button className="btn" style={{ padding: "6px 14px" }}>Salvar</button><button type="button" className="lnk" onClick={fechar}>cancelar</button></div>
+    </form>
+  );
+}
+
+function FormMeta({ meta, agir, fechar }: { meta?: Estado["metas"][number]; agir: (c: Record<string, unknown>) => Promise<void>; fechar: () => void }) {
+  const [nome, setNome] = useState(meta?.nome ?? "");
+  const [valor, setValor] = useState(meta ? (meta.alvoCentavos / 100).toLocaleString("pt-BR") : "");
+  const [prazo, setPrazo] = useState(meta?.prazo ?? "");
+  const salvar = async () => {
+    const v = reais(valor); if (!v || !nome.trim()) return;
+    await agir({ acao: "salvarMeta", id: meta?.id ?? null, nome, alvoCentavos: v, prazo: prazo || null });
+    fechar();
+  };
+  return (
+    <form className="form-fixa" onSubmit={(e) => { e.preventDefault(); void salvar(); }}>
+      <label>Nome da meta<input className="sel" value={nome} onChange={(e) => setNome(e.target.value)} required autoFocus={!meta} /></label>
+      <label>Quero juntar (R$)<input className="sel" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} required style={{ width: 120 }} /></label>
+      <label>Até (opcional)<input className="sel" type="date" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
+      <div className="topo-acoes"><button className="btn" style={{ padding: "6px 14px" }}>Salvar</button><button type="button" className="lnk" onClick={fechar}>cancelar</button></div>
+    </form>
+  );
+}
+
+function NovaMeta({ agir }: { agir: (c: Record<string, unknown>) => Promise<void> }) {
+  const [aberto, setAberto] = useState(false);
+  return (
+    <div className="nova-meta">
+      {aberto ? <div className="card"><FormMeta agir={agir} fechar={() => setAberto(false)} /></div>
+        : <button className="lnk" onClick={() => setAberto(true)}>＋ Nova meta</button>}
+    </div>
   );
 }
 

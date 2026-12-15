@@ -57,8 +57,16 @@ function ferramentas(e: Estado): Anthropic.Beta.BetaTool[] {
   if (fixas.length) lista.push(t("marcar_conta_fixa", "Marca (ou desmarca) uma conta fixa como paga no mês (ex.: 'paguei o apartamento').", {
     conta: { type: "string", enum: fixas }, competencia: COMP, pago: { type: "boolean" },
   }));
-  if (metas.length) lista.push(t("guardar_na_meta", "Registra dinheiro guardado numa meta (ex.: 'guardei 200 na intermediária').", {
-    meta: { type: "string", enum: metas }, valor_centavos: CENT, data: DATA,
+  if (metas.length) {
+    lista.push(t("guardar_na_meta", "Registra dinheiro guardado numa meta (ex.: 'guardei 200 na intermediária'). retirar = true quando ela tirou dinheiro da meta.", {
+      meta: { type: "string", enum: metas }, valor_centavos: CENT, data: DATA, retirar: { type: "boolean" },
+    }));
+    lista.push(t("ajustar_meta", "Muda o valor-alvo, o prazo ou o nome de uma meta (ex.: 'aumenta minha meta de 2027 para 10 mil'). Campos nulos ficam como estão.", {
+      meta: { type: "string", enum: metas }, alvo_centavos: nulo(CENT), prazo: nulo(DATA), nome: nulo({ type: "string" }),
+    }));
+  }
+  lista.push(t("criar_meta", "Cria uma meta nova (ex.: 'quero juntar 3 mil para uma viagem até julho').", {
+    nome: { type: "string" }, alvo_centavos: CENT, prazo: nulo(DATA),
   }));
   return lista;
 }
@@ -70,7 +78,7 @@ function sistema(e: Estado, hoje: string): string {
 Hoje é ${hoje} (horário de Brasília).
 
 Como agir:
-- Quando ela contar algo que mexe no dinheiro (um gasto, uma conta paga, uma entrada, dinheiro guardado, um limite novo), use a ferramenta certa direto, sem pedir confirmação. Toda alteração aparece com um botão "Desfazer".
+- Quando ela contar algo que mexe no dinheiro (um gasto, uma conta paga, uma entrada, dinheiro guardado ou retirado de uma meta, um limite novo, uma meta nova ou ajustada), use a ferramenta certa direto, sem pedir confirmação. Toda alteração aparece com um botão "Desfazer".
 - Datas: "hoje" = ${hoje}; "ontem", "dia 10", "12/12" são relativas a hoje. Sem data, use hoje.
 - Valores em centavos inteiros: "R$ 300" = 30000, "45,90" = 4590, "1.200" = 120000.
 - Se faltar o valor, ou se não der para saber o que ela quis, pergunte em uma frase. Não invente valor, data, categoria ou lançamento.
@@ -176,7 +184,17 @@ async function executar(sb: SupabaseClient, e: Estado, nome: string, a: Record<s
     case "guardar_na_meta": {
       const m = e.metas.find((x) => norm(x.nome) === norm(String(a.meta)));
       if (!m) throw new op.Invalido("Meta não encontrada.");
-      const f = await op.guardarNaMeta(sb, m.id, a.valor_centavos as number, String(a.data), "chat");
+      const f = await op.guardarNaMeta(sb, m.id, a.valor_centavos as number, String(a.data), "chat", a.retirar === true);
+      return { texto: `Feito: ${f.resumo}`, feito: f };
+    }
+    case "ajustar_meta": {
+      const m = e.metas.find((x) => norm(x.nome) === norm(String(a.meta)));
+      if (!m) throw new op.Invalido("Meta não encontrada.");
+      const f = await op.salvarMeta(sb, m.id, { nome: s("nome") ?? m.nome, alvoCentavos: (a.alvo_centavos as number | null) ?? m.alvoCentavos, prazo: s("prazo") ?? m.prazo }, "chat");
+      return { texto: `Feito: ${f.resumo}`, feito: f };
+    }
+    case "criar_meta": {
+      const f = await op.salvarMeta(sb, null, { nome: String(a.nome), alvoCentavos: a.alvo_centavos as number, prazo: s("prazo") }, "chat");
       return { texto: `Feito: ${f.resumo}`, feito: f };
     }
     case "buscar_lancamentos": {

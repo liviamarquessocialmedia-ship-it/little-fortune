@@ -174,3 +174,8 @@ a.btn{text-decoration:none}
   .sug button{flex:none}
   .chat{right:12px;bottom:12px}
 }
+.goal-wrap{padding:0}.goal-wrap>.goal{padding:18px}.goal-wrap .form-fixa{margin:0 18px;border-top:1px solid var(--line);border-bottom:0}
+.meta-acoes{display:flex;gap:16px;margin-top:10px;font-size:13.5px}
+.meta-acoes .lnk{color:var(--bord)}
+.nova-meta{margin-top:10px;font-size:13.5px}
+.form-fixa label.check{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:13.5px}
