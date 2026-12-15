@@ -336,7 +336,7 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
             <input className="sel" style={{ width: "100%", margin: "4px 0 8px" }} placeholder="Procurar (descrição ou categoria)" value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Procurar lançamentos" />
             {lancamentos.length === 0 ? <p className="vazio">Nenhum lançamento aqui.</p> : (
               <div className="scroll">
-                <table>
+                <table className="tabela-lanc">
                   <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Origem</th><th className="n">Valor</th></tr></thead>
                   <tbody>
                     {lancamentos.slice(0, limite).map((l) => <Linha key={l.id} l={l} agir={agir} />)}
