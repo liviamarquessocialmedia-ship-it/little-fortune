@@ -126,6 +126,13 @@ confere("criar meta nova", e.metas.some((m) => m.nome === "Viagem" && m.tipo ===
 await op.desfazer(sa, nm.operacaoId);
 e = await carregarEstado(sa);
 confere("desfazer meta nova", !e.metas.some((m) => m.nome === "Viagem"));
+const r26 = await op.salvarMeta(sa, null, { nome: "Reserva 2026", alvoCentavos: 300000, prazo: "2026-12-31", tipo: "reserva" }, "manual");
+e = await carregarEstado(sa);
+const reservas = e.metas.filter((m) => m.tipo === "reserva");
+confere("meta do ano por ano: 2026 e 2027 separadas", reservas.length === 2 && reservas.some((m) => m.prazo === "2026-12-31" && m.alvoCentavos === 300000) && reservas.some((m) => m.id === reserva.id && m.alvoCentavos === 800000), r26.resumo);
+await op.desfazer(sa, r26.operacaoId);
+e = await carregarEstado(sa);
+confere("desfazer meta de 2026", e.metas.filter((m) => m.tipo === "reserva").length === 1);
 
 // 9. importação de extrato CSV fictício: entra no mês certo, repetidos ignorados, desfazer
 const csv = "Data,Valor,Identificador,Descrição\n02/11/2026,-45.90,a1,Compra no débito - Padaria Fictícia\n03/11/2026,-12.00,a2,Compra no débito - Café Fictício\n";

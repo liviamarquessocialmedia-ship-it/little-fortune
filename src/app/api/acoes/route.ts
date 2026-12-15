@@ -11,7 +11,7 @@ const Corpo = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("recategorizar"), ids: z.array(uuid).min(1).max(200), categoria: z.string(), subcategoria: z.string().nullable(), tipo: z.enum(TIPOS).nullable().optional() }),
   z.object({ acao: z.literal("excluir"), ids: z.array(uuid).min(1).max(200) }),
   z.object({ acao: z.literal("guardarNaMeta"), metaId: uuid, valorCentavos: z.number().int(), data: z.string(), retirar: z.boolean().optional() }),
-  z.object({ acao: z.literal("salvarMeta"), id: uuid.nullable(), nome: z.string(), alvoCentavos: z.number().int(), prazo: z.string().nullable() }),
+  z.object({ acao: z.literal("salvarMeta"), id: uuid.nullable(), nome: z.string(), alvoCentavos: z.number().int(), prazo: z.string().nullable(), tipo: z.enum(["reserva", "intermediaria", "outra"]).nullable().optional() }),
   z.object({ acao: z.literal("desfazer"), operacaoId: uuid }),
   z.object({ acao: z.literal("modoDiscreto"), ativo: z.boolean() }),
   z.object({ acao: z.literal("salvarFixa"), id: uuid.nullable(), nome: z.string(), categoria: z.string(), valorCentavos: z.number().int(), diaVencimento: z.number().int(), padrao: z.string().nullable() }),

@@ -70,9 +70,11 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
   const competenciaHoje = hoje.slice(0, 7);
   const fixos = useMemo(() => (mes === ANUAL ? [] : statusFixos(estado.fixas, estado.pagamentos, estado.lancamentos, meses[0])), [estado, mes, meses]);
   const orc = useMemo(() => orcamentoVsGasto(estado.orcamento, r), [estado.orcamento, r]);
-  const reserva = estado.metas.find((m) => m.tipo === "reserva");
-  const intermediaria = estado.metas.find((m) => m.tipo === "intermediaria");
-  const outrasMetas = estado.metas.filter((m) => m !== reserva && m !== intermediaria);
+  // Cada meta pertence ao ano do seu prazo; meta sem prazo aparece em todos os anos.
+  const metasDoAno = estado.metas.filter((m) => !m.prazo || +m.prazo.slice(0, 4) === ano);
+  const reserva = metasDoAno.find((m) => m.tipo === "reserva");
+  const intermediaria = metasDoAno.find((m) => m.tipo === "intermediaria");
+  const outrasMetas = metasDoAno.filter((m) => m !== reserva && m !== intermediaria);
 
   const dica = useMemo(() => {
     const ehHoje = mes !== ANUAL && meses[0] === competenciaHoje;
@@ -231,10 +233,12 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
         ))}
       </div>
 
-      {reserva && <MetaCard meta={reserva} variante="reserva" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />}
-      {intermediaria && <MetaCard meta={intermediaria} variante="intermediaria" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />}
+      {reserva ? <MetaCard meta={reserva} variante="reserva" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />
+        : <CriarMetaDoAno key={`r${ano}`} tipo="reserva" ano={ano} agir={agir} />}
+      {intermediaria ? <MetaCard meta={intermediaria} variante="intermediaria" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />
+        : <CriarMetaDoAno key={`i${ano}`} tipo="intermediaria" ano={ano} agir={agir} />}
       {outrasMetas.map((m) => <MetaCard key={m.id} meta={m} variante="outra" estado={estado} ate={ate} anoTela={ano} hoje={hoje} agir={agir} />)}
-      <NovaMeta agir={agir} />
+      <NovaMeta key={`n${ano}`} ano={ano} agir={agir} />
 
       <div className="tabs" role="tablist" aria-label="Seções">
         {([["geral", "Visão geral"], ["lanc", "Lançamentos"], ["fixos", "Gastos fixos"], ["orc", "Orçamento"], ["ajustes", "Ajustes"]] as [Aba, string][]).map(([id, nome]) => (
@@ -409,13 +413,13 @@ function MetaCard({ meta, variante, estado, ate, anoTela, hoje, agir }: {
       <div className="goal">
         <div style={{ flex: 1, minWidth: 0 }}>
           {variante === "reserva" ? (<>
-            <h3>{meta.nome === "Reserva 2027" || meta.nome === "Reserva" ? `Minha meta de ${meta.prazo ? meta.prazo.slice(0, 4) : anoTela} ♡` : `${meta.nome} ♡`}</h3>
+            <h3>{/^Reserva( \d{4})?$/.test(meta.nome) ? `Minha meta de ${meta.prazo ? meta.prazo.slice(0, 4) : anoTela} ♡` : `${meta.nome} ♡`}</h3>
             <div className="big">{brl(p.acumulado)}</div>
             <div className="of">de {brl(meta.alvoCentavos)}</div>
             <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%` }} /></div>
             <div className="prow"><span>{pct(p.pct100)}% conquistado</span><b>Faltam {brl(p.falta)}</b></div>
           </>) : (<>
-            <h3>{variante === "intermediaria" && meta.nome === "Intermediária" ? "Minha intermediária" : meta.nome}</h3>
+            <h3>{variante === "intermediaria" && /^Intermediária( \d{4})?$/.test(meta.nome) ? `Minha intermediária${meta.prazo ? ` de ${meta.prazo.slice(0, 4)}` : ""}` : meta.nome}</h3>
             <div className="big" style={{ fontSize: 24 }}>{brl(p.acumulado)} / {brl(meta.alvoCentavos)}</div>
             <div className="track"><div className="fill" style={{ width: `${p.pct100 / 100}%`, background: variante === "intermediaria" ? "var(--bar2)" : undefined }} /></div>
             <div className="prow"><b style={{ fontSize: 14 }}>Faltam {brl(p.falta)}</b><span style={{ fontSize: 14 }}>{prazo}</span></div>
@@ -449,30 +453,53 @@ function FormGuardar({ meta, hoje, agir, fechar }: { meta: Estado["metas"][numbe
   );
 }
 
-function FormMeta({ meta, agir, fechar }: { meta?: Estado["metas"][number]; agir: (c: Record<string, unknown>) => Promise<void>; fechar: () => void }) {
-  const [nome, setNome] = useState(meta?.nome ?? "");
+function FormMeta({ meta, novo, agir, fechar }: {
+  meta?: Estado["metas"][number]; novo?: { tipo: "reserva" | "intermediaria" | "outra"; nome: string; prazo: string };
+  agir: (c: Record<string, unknown>) => Promise<void>; fechar: () => void;
+}) {
+  const [nome, setNome] = useState(meta?.nome ?? novo?.nome ?? "");
   const [valor, setValor] = useState(meta ? (meta.alvoCentavos / 100).toLocaleString("pt-BR") : "");
-  const [prazo, setPrazo] = useState(meta?.prazo ?? "");
+  const [prazo, setPrazo] = useState(meta?.prazo ?? novo?.prazo ?? "");
   const salvar = async () => {
     const v = reais(valor); if (!v || !nome.trim()) return;
-    await agir({ acao: "salvarMeta", id: meta?.id ?? null, nome, alvoCentavos: v, prazo: prazo || null });
+    await agir({ acao: "salvarMeta", id: meta?.id ?? null, nome, alvoCentavos: v, prazo: prazo || null, tipo: meta ? null : (novo?.tipo ?? "outra") });
     fechar();
   };
   return (
     <form className="form-fixa" onSubmit={(e) => { e.preventDefault(); void salvar(); }}>
       <label>Nome da meta<input className="sel" value={nome} onChange={(e) => setNome(e.target.value)} required autoFocus={!meta} /></label>
-      <label>Quero juntar (R$)<input className="sel" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} required style={{ width: 120 }} /></label>
-      <label>Até (opcional)<input className="sel" type="date" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
+      <label>Quero juntar (R$)<input className="sel" inputMode="decimal" autoFocus={!!novo && !meta} value={valor} onChange={(e) => setValor(e.target.value)} required style={{ width: 120 }} /></label>
+      <label>Até {meta || novo ? "(o ano define onde ela aparece)" : "(opcional)"}<input className="sel" type="date" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></label>
       <div className="topo-acoes"><button className="btn" style={{ padding: "6px 14px" }}>Salvar</button><button type="button" className="lnk" onClick={fechar}>cancelar</button></div>
     </form>
   );
 }
 
-function NovaMeta({ agir }: { agir: (c: Record<string, unknown>) => Promise<void> }) {
+function CriarMetaDoAno({ tipo, ano, agir }: { tipo: "reserva" | "intermediaria"; ano: number; agir: (c: Record<string, unknown>) => Promise<void> }) {
+  const [aberto, setAberto] = useState(false);
+  const titulo = tipo === "reserva" ? `Minha meta de ${ano} ♡` : `Minha intermediária de ${ano}`;
+  const novo = tipo === "reserva"
+    ? { tipo, nome: `Reserva ${ano}`, prazo: `${ano}-12-31` }
+    : { tipo, nome: `Intermediária ${ano}`, prazo: `${ano}-06-30` };
+  return (
+    <div className="card goal-wrap">
+      <div className="goal">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h3>{titulo}</h3>
+          {aberto ? <FormMeta novo={novo} agir={agir} fechar={() => setAberto(false)} />
+            : <div className="meta-acoes"><button className="lnk" onClick={() => setAberto(true)}>＋ Definir valor para {ano}</button></div>}
+        </div>
+        <div className="gimg" aria-hidden="true" style={{ opacity: 0.45 }}>{tipo === "reserva" ? <Porquinho /> : <Casinha />}</div>
+      </div>
+    </div>
+  );
+}
+
+function NovaMeta({ ano, agir }: { ano: number; agir: (c: Record<string, unknown>) => Promise<void> }) {
   const [aberto, setAberto] = useState(false);
   return (
     <div className="nova-meta">
-      {aberto ? <div className="card"><FormMeta agir={agir} fechar={() => setAberto(false)} /></div>
+      {aberto ? <div className="card"><FormMeta novo={{ tipo: "outra", nome: "", prazo: `${ano}-12-31` }} agir={agir} fechar={() => setAberto(false)} /></div>
         : <button className="lnk" onClick={() => setAberto(true)}>＋ Nova meta</button>}
     </div>
   );

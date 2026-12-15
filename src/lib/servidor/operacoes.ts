@@ -222,9 +222,11 @@ export async function arquivarFixa(sb: SupabaseClient, id: string, origem: Orige
   return { operacaoId: opId, resumo };
 }
 
-export interface DadosMeta { nome: string; alvoCentavos: number; prazo: string | null }
+export type TipoMeta = "reserva" | "intermediaria" | "outra";
+export interface DadosMeta { nome: string; alvoCentavos: number; prazo: string | null; tipo?: TipoMeta | null }
 
-/** Cria (id nulo) ou ajusta uma meta: nome, valor e prazo. O tipo (meta do ano / intermediária) não muda. */
+/** Cria (id nulo) ou ajusta uma meta: nome, valor e prazo. O ano do prazo diz em que ano a meta aparece no painel.
+ *  O tipo (meta do ano / intermediária / outra) só é escolhido ao criar. */
 export async function salvarMeta(sb: SupabaseClient, id: string | null, d: DadosMeta, origem: Origem): Promise<Feito> {
   const alvo = validarValor(d.alvoCentavos);
   const prazo = d.prazo ? validarData(d.prazo) : null;
@@ -241,7 +243,7 @@ export async function salvarMeta(sb: SupabaseClient, id: string | null, d: Dados
   }
   const resumo = `Nova meta “${nome}”: ${brl(alvo)}${prazoTxt}.`;
   const opId = await abrir(sb, origem, resumo);
-  const r = (await ok(sb.from("metas").insert({ nome, tipo: "outra", alvo_centavos: alvo, prazo, ordem: 10 }).select("id").single())) as { id: string };
+  const r = (await ok(sb.from("metas").insert({ nome, tipo: d.tipo ?? "outra", alvo_centavos: alvo, prazo, ordem: d.tipo === "reserva" ? 0 : d.tipo === "intermediaria" ? 1 : 10 }).select("id").single())) as { id: string };
   await fechar(sb, opId, resumo, [{ acao: "apagar", tabela: "metas", ids: [r.id] }]);
   return { operacaoId: opId, resumo };
 }

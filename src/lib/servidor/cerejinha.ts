@@ -65,8 +65,8 @@ function ferramentas(e: Estado): Anthropic.Beta.BetaTool[] {
       meta: { type: "string", enum: metas }, alvo_centavos: nulo(CENT), prazo: nulo(DATA), nome: nulo({ type: "string" }),
     }));
   }
-  lista.push(t("criar_meta", "Cria uma meta nova (ex.: 'quero juntar 3 mil para uma viagem até julho').", {
-    nome: { type: "string" }, alvo_centavos: CENT, prazo: nulo(DATA),
+  lista.push(t("criar_meta", "Cria uma meta nova (ex.: 'quero juntar 3 mil para uma viagem até julho'). Cada meta aparece no ano do seu prazo. tipo 'reserva' = a meta principal do ano, 'intermediaria' = a intermediária do ano, 'outra' = qualquer outra. Para a meta do ano ou a intermediária, use nomes como 'Reserva 2026' e 'Intermediária 2026'.", {
+    nome: { type: "string" }, alvo_centavos: CENT, prazo: nulo(DATA), tipo: { type: "string", enum: ["reserva", "intermediaria", "outra"] },
   }));
   return lista;
 }
@@ -194,7 +194,7 @@ async function executar(sb: SupabaseClient, e: Estado, nome: string, a: Record<s
       return { texto: `Feito: ${f.resumo}`, feito: f };
     }
     case "criar_meta": {
-      const f = await op.salvarMeta(sb, null, { nome: String(a.nome), alvoCentavos: a.alvo_centavos as number, prazo: s("prazo") }, "chat");
+      const f = await op.salvarMeta(sb, null, { nome: String(a.nome), alvoCentavos: a.alvo_centavos as number, prazo: s("prazo"), tipo: (["reserva", "intermediaria", "outra"].includes(String(a.tipo)) ? a.tipo : "outra") as op.TipoMeta }, "chat");
       return { texto: `Feito: ${f.resumo}`, feito: f };
     }
     case "buscar_lancamentos": {
