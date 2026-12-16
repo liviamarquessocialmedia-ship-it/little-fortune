@@ -2,7 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { brl, type Lancamento, type TipoMov, TIPOS } from "../dominio";
 import { curto } from "../categorias";
-import { paraLanc } from "./dados";
+import { deLanc, paraLanc } from "./dados";
+import { casarComDigitados } from "../conciliacao";
 import { normDesc } from "../regras";
 
 /**
@@ -172,21 +173,48 @@ export async function excluirLancamentos(sb: SupabaseClient, ids: string[], orig
 }
 
 /** Grava lançamentos importados; os que já existem (mesma chave) são ignorados. */
-export async function gravarImportados(sb: SupabaseClient, ls: Lancamento[], documentoId: string | null, resumoBase: string): Promise<Feito & { novos: number; repetidos: number; meses: string[] }> {
+export async function gravarImportados(sb: SupabaseClient, ls: Lancamento[], documentoId: string | null, resumoBase: string): Promise<Feito & { novos: number; repetidos: number; meses: string[]; substituidos: number }> {
   const opId = await abrir(sb, "upload", resumoBase);
-  const ids: string[] = [];
+  const inseridos: { id: string; chave: string }[] = [];
   for (let i = 0; i < ls.length; i += 500) {
     const lote = ls.slice(i, i + 500).map((l) => paraLanc(l, { documento_id: documentoId, operacao_id: opId }));
-    const r = (await ok(sb.from("lancamentos").upsert(lote, { onConflict: "user_id,chave", ignoreDuplicates: true }).select("id,competencia"))) as { id: string; competencia: string }[];
-    ids.push(...r.map((x) => x.id));
+    const r = (await ok(sb.from("lancamentos").upsert(lote, { onConflict: "user_id,chave", ignoreDuplicates: true }).select("id,chave"))) as { id: string; chave: string }[];
+    inseridos.push(...r);
   }
+  const ids = inseridos.map((x) => x.id);
   const meses = [...new Set(ls.map((l) => l.competencia))].sort();
+
+  // o que ela digitou antes (gasto previsto ou anotado) e agora chegou no documento: fica o do documento, com a categoria dela
+  const idPorChave = new Map(inseridos.map((x) => [x.chave, x.id]));
+  const novos = ls.filter((l) => idPorChave.has(l.chave));
+  const passos: Passo[] = ids.length ? [{ acao: "apagar", tabela: "lancamentos", ids }] : [];
+  let substituidos = 0;
+  if (novos.length) {
+    const comps = [...new Set(novos.flatMap((l) => [l.competencia, somarMeses(l.competencia, -1), somarMeses(l.competencia, 1)]))];
+    const linhasDig = (await ok(sb.from("lancamentos").select("*").eq("fonte", "manual").in("competencia", comps))) as Record<string, unknown>[];
+    const pares = casarComDigitados(novos, linhasDig.map(deLanc));
+    if (pares.length) {
+      for (const [i, d] of pares) {
+        if (d.categoria && ["despesa", "encargo"].includes(d.tipo)) {
+          await ok(sb.from("lancamentos").update({ categoria: d.categoria, subcategoria: d.subcategoria }).eq("id", idPorChave.get(novos[i].chave)!));
+        }
+      }
+      const sair = new Set(pares.map(([, d]) => d.id));
+      await ok(sb.from("lancamentos").delete().in("id", [...sair]));
+      passos.push({ acao: "restaurar", tabela: "lancamentos", linhas: linhasDig.filter((r) => sair.has(String(r.id))) });
+      substituidos = pares.length;
+    }
+  }
+
   const freq = new Map<string, number>();
   for (const l of ls) freq.set(l.competencia, (freq.get(l.competencia) ?? 0) + 1);
   const principal = [...freq.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0]?.[0];
-  const resumo = `${resumoBase}: ${ids.length} lançamento${ids.length === 1 ? "" : "s"} novo${ids.length === 1 ? "" : "s"}${ls.length - ids.length ? `, ${ls.length - ids.length} já existia${ls.length - ids.length === 1 ? "" : "m"}` : ""}.`;
-  await fechar(sb, opId, resumo, ids.length ? [{ acao: "apagar", tabela: "lancamentos", ids }] : []);
-  return { operacaoId: opId, resumo, competencia: principal, novos: ids.length, repetidos: ls.length - ids.length, meses };
+  const rep = ls.length - ids.length;
+  const resumo = `${resumoBase}: ${ids.length} lançamento${ids.length === 1 ? "" : "s"} novo${ids.length === 1 ? "" : "s"}`
+    + `${rep ? `, ${rep} já existia${rep === 1 ? "" : "m"}` : ""}`
+    + `${substituidos ? `; ${substituidos} que você tinha digitado ${substituidos === 1 ? "foi trocado" : "foram trocados"} pelo do documento, sem contar duas vezes` : ""}.`;
+  await fechar(sb, opId, resumo, passos);
+  return { operacaoId: opId, resumo, competencia: principal, novos: ids.length, repetidos: rep, meses, substituidos };
 }
 
 const TABELAS = new Set(["lancamentos", "pagamentos_fixos", "orcamento", "movimentos_meta", "regras", "contas_fixas", "metas"]);

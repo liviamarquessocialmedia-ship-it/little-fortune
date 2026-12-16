@@ -141,6 +141,20 @@ await op.desfazer(sa, r26.operacaoId);
 e = await carregarEstado(sa);
 confere("desfazer meta de 2026", e.metas.filter((m) => m.tipo === "reserva").length === 1);
 
+// 8b. gasto previsto digitado e depois o mesmo gasto chega no extrato: não conta duas vezes
+const prev = await op.registrarLancamento(sa, { data: "2026-11-05", descricao: "Padaria prevista", valorCentavos: 4590, tipo: "despesa", categoria: "Lazer" }, "manual");
+const csvP = "Data,Valor,Identificador,Descrição\n05/11/2026,-45.90,p1,Compra no débito - Padaria Fictícia\n";
+const lsP = normalizar("conta_nubank", lerCSV(csvP).linhas, { regrasPessoais: [], titular: "FULANA DE TESTE" }, "extrato-previsto.csv");
+const gp = await op.gravarImportados(sa, lsP, null, "Extrato previsto");
+e = await carregarEstado(sa);
+const padarias = e.lancamentos.filter((l) => /padaria/i.test(l.descricao) && l.competencia === "2026-11");
+confere("previsto digitado é trocado pelo do extrato (1 só, com a categoria dela)", gp.substituidos === 1 && padarias.length === 1 && padarias[0].fonte !== "manual" && padarias[0].categoria === "Lazer", gp.resumo);
+await op.desfazer(sa, gp.operacaoId);
+e = await carregarEstado(sa);
+const volta = e.lancamentos.filter((l) => /padaria/i.test(l.descricao) && l.competencia === "2026-11");
+confere("desfazer a importação devolve o digitado", volta.length === 1 && volta[0].fonte === "manual");
+await op.desfazer(sa, prev.operacaoId);
+
 // 9. importação de extrato CSV fictício: entra no mês certo, repetidos ignorados, desfazer
 const csv = "Data,Valor,Identificador,Descrição\n02/11/2026,-45.90,a1,Compra no débito - Padaria Fictícia\n03/11/2026,-12.00,a2,Compra no débito - Café Fictício\n";
 const ls = normalizar("conta_nubank", lerCSV(csv).linhas, { regrasPessoais: [], titular: "FULANA DE TESTE" }, "extrato-ficticio.csv");

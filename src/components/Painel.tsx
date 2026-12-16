@@ -11,6 +11,8 @@ import { Chat, type Acao, type Msg } from "./Chat";
 import { Ajustes } from "./Ajustes";
 
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+/** Primeiro ano que aparece nas abas. Para esconder 2026 no futuro, é só mudar para 2027. */
+const PRIMEIRO_ANO = 2026;
 const MESES_LONGOS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 type Aba = "geral" | "lanc" | "fixos" | "orc" | "ajustes";
 type Mes = number | typeof ANUAL;
@@ -63,7 +65,8 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
   const anos = useMemo(() => {
     const s = new Set<number>([anoHoje, anoHoje + 1]);
     for (const l of estado.lancamentos) s.add(+l.competencia.slice(0, 4));
-    return [...s].sort();
+    // anos que ela pediu para não acompanhar mais ficam fora das abas (os dados continuam guardados)
+    return [...s].filter((a) => a >= PRIMEIRO_ANO).sort();
   }, [estado.lancamentos, anoHoje]);
   const meses = useMemo(() => mesesDoPeriodo(ano, mes), [ano, mes]);
   const r = useMemo(() => resumir(estado.lancamentos, estado.movimentos, meses), [estado, meses]);
