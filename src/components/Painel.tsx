@@ -47,6 +47,7 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
   const [aviso, setAviso] = useState<{ texto: string; acao?: Acao; erro?: boolean } | null>(null);
   const [mascote, setMascote] = useState(mascoteUrl);
   const [busca, setBusca] = useState("");
+  const [lancando, setLancando] = useState(false);
   const [limite, setLimite] = useState(300);
   const [arrastando, setArrastando] = useState(false);
   const historicoCarregado = useRef(false);
@@ -158,10 +159,11 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
   const agir = async (corpo: Record<string, unknown>) => {
     if (previa) { setAviso({ texto: "Prévia com dados fictícios: nada é gravado.", erro: true }); return; }
     try {
-      const j = await postar<Acao>("/api/acoes", corpo);
+      const j = await postar<Acao & { competencia?: string }>("/api/acoes", corpo);
       setAviso({ texto: j.resumo, acao: j });
       atualizar();
-    } catch (e) { setAviso({ texto: e instanceof Error ? e.message : "Não deu certo.", erro: true }); }
+      return j;
+    } catch (e) { setAviso({ texto: e instanceof Error ? e.message : "Não deu certo.", erro: true }); return null; }
   };
 
   const anexar = async (f: File) => {
@@ -296,10 +298,14 @@ export function Painel({ estado, mascoteUrl, hoje, vapid, previa = false }: { es
             onDrop={(e) => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) void anexar(f); }}>
             <div className="upl">
               <h2 style={{ margin: 0 }}>Lançamentos de {periodoTxt}</h2>
-              <button className="upbtn" onClick={() => arquivoRef.current?.click()}>📎 Enviar extrato ou fatura</button>
+              <div className="topo-acoes">
+                <button className="upbtn" onClick={() => setLancando((x) => !x)}>✏️ Lançar item</button>
+                <button className="upbtn" onClick={() => arquivoRef.current?.click()}>📎 Enviar extrato ou fatura</button>
+              </div>
               <input ref={arquivoRef} type="file" accept=".pdf,.csv,.ofx,application/pdf,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void anexar(f); e.target.value = ""; }} />
             </div>
-            <p className="sub" style={{ fontSize: 13, margin: "0 0 8px" }}>Arraste o arquivo para cá ou toque no botão: PDF do Nubank (extrato e fatura) e do Inter (fatura), ou CSV/OFX. Cada lançamento entra no mês certo e os repetidos são ignorados.</p>
+            {lancando && <FormLancamento hoje={hoje} competenciaTela={mes === ANUAL ? null : meses[0]} agir={agir} irPara={irPara} fechar={() => setLancando(false)} />}
+            <p className="sub" style={{ fontSize: 13, margin: "0 0 8px" }}>Use “Lançar item” para anotar um gasto ou uma entrada, um de cada vez. Ou arraste o arquivo para cá ou toque no botão: PDF do Nubank (extrato e fatura) e do Inter (fatura), ou CSV/OFX. Cada lançamento entra no mês certo e os repetidos são ignorados.</p>
             <input className="sel" style={{ width: "100%", margin: "4px 0 8px" }} placeholder="Procurar (descrição ou categoria)" value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Procurar lançamentos" />
             {lancamentos.length === 0 ? <p className="vazio">Nenhum lançamento aqui.</p> : (
               <div className="scroll">
@@ -397,7 +403,7 @@ const reais = (t: string) => { const n = Number(t.replace(/\./g, "").replace(","
 
 function MetaCard({ meta, variante, estado, ate, anoTela, hoje, agir }: {
   meta: Estado["metas"][number]; variante: "reserva" | "intermediaria" | "outra"; estado: Estado; ate: string; anoTela: number; hoje: string;
-  agir: (c: Record<string, unknown>) => Promise<void>;
+  agir: (c: Record<string, unknown>) => Promise<unknown>;
 }) {
   const [modo, setModo] = useState<null | "guardar" | "editar">(null);
   const p = progressoMeta(meta, estado.movimentos, ate);
@@ -434,7 +440,7 @@ function MetaCard({ meta, variante, estado, ate, anoTela, hoje, agir }: {
   );
 }
 
-function FormGuardar({ meta, hoje, agir, fechar }: { meta: Estado["metas"][number]; hoje: string; agir: (c: Record<string, unknown>) => Promise<void>; fechar: () => void }) {
+function FormGuardar({ meta, hoje, agir, fechar }: { meta: Estado["metas"][number]; hoje: string; agir: (c: Record<string, unknown>) => Promise<unknown>; fechar: () => void }) {
   const [valor, setValor] = useState("");
   const [data, setData] = useState(hoje);
   const [retirar, setRetirar] = useState(false);
@@ -455,7 +461,7 @@ function FormGuardar({ meta, hoje, agir, fechar }: { meta: Estado["metas"][numbe
 
 function FormMeta({ meta, novo, agir, fechar }: {
   meta?: Estado["metas"][number]; novo?: { tipo: "reserva" | "intermediaria" | "outra"; nome: string; prazo: string };
-  agir: (c: Record<string, unknown>) => Promise<void>; fechar: () => void;
+  agir: (c: Record<string, unknown>) => Promise<unknown>; fechar: () => void;
 }) {
   const [nome, setNome] = useState(meta?.nome ?? novo?.nome ?? "");
   const [valor, setValor] = useState(meta ? (meta.alvoCentavos / 100).toLocaleString("pt-BR") : "");
@@ -475,7 +481,69 @@ function FormMeta({ meta, novo, agir, fechar }: {
   );
 }
 
-function CriarMetaDoAno({ tipo, ano, agir }: { tipo: "reserva" | "intermediaria"; ano: number; agir: (c: Record<string, unknown>) => Promise<void> }) {
+type TipoLanc = "despesa" | "receita" | "entrada_pessoas" | "reembolso";
+const CATS_GASTO = NOMES_CATEGORIAS.filter((c) => c !== "Reembolsos de terceiros");
+
+/** Lançar à mão, item por item. Depois de salvar, o formulário continua aberto para o próximo item. */
+function FormLancamento({ hoje, competenciaTela, agir, irPara, fechar }: {
+  hoje: string; competenciaTela: string | null;
+  agir: (c: Record<string, unknown>) => Promise<{ competencia?: string } | null | undefined>;
+  irPara: (c?: string) => void; fechar: () => void;
+}) {
+  // se ela está olhando outro mês, a data já começa nele
+  const dataInicial = competenciaTela && competenciaTela !== hoje.slice(0, 7) ? `${competenciaTela}-01` : hoje;
+  const [tipo, setTipo] = useState<TipoLanc>("despesa");
+  const [data, setData] = useState(dataInicial);
+  const [descricao, setDescricao] = useState("");
+  const [valor, setValor] = useState("");
+  const [categoria, setCategoria] = useState("Alimentação");
+  const [outroMes, setOutroMes] = useState(false);
+  const [competencia, setCompetencia] = useState(dataInicial.slice(0, 7));
+  const [parcelas, setParcelas] = useState("1");
+  const [salvando, setSalvando] = useState(false);
+  const descRef = useRef<HTMLInputElement>(null);
+  const gasto = tipo === "despesa";
+  const n = gasto ? Math.max(1, Math.min(48, parseInt(parcelas, 10) || 1)) : 1;
+  const v = reais(valor);
+
+  const salvar = async () => {
+    if (!v || !descricao.trim() || salvando) return;
+    setSalvando(true);
+    const j = await agir({
+      acao: "lancar", data, descricao: descricao.trim(), valorCentavos: v, tipo,
+      categoria: gasto ? categoria : null, competencia: outroMes ? competencia : null, parcelas: n > 1 ? n : null,
+    });
+    setSalvando(false);
+    if (!j) return;
+    irPara(j.competencia);
+    setDescricao(""); setValor(""); setParcelas("1");
+    descRef.current?.focus();
+  };
+
+  return (
+    <form className="form-fixa form-lanc" onSubmit={(e) => { e.preventDefault(); void salvar(); }}>
+      <label>Tipo<select className="sel" value={tipo} onChange={(e) => setTipo(e.target.value as TipoLanc)}>
+        <option value="despesa">Gasto</option>
+        <option value="receita">Entrada (cliente, auxílio)</option>
+        <option value="entrada_pessoas">Ajuda de alguém (família, amigos)</option>
+        <option value="reembolso">Reembolso que recebi</option>
+      </select></label>
+      <label>Dia<input className="sel" type="date" value={data} required onChange={(e) => { setData(e.target.value); if (!outroMes && e.target.value) setCompetencia(e.target.value.slice(0, 7)); }} /></label>
+      <label>Descrição<input ref={descRef} className="sel" value={descricao} onChange={(e) => setDescricao(e.target.value)} required autoFocus maxLength={120} placeholder={gasto ? "ex.: Restaurante" : "ex.: Cliente Verê"} /></label>
+      <label>Valor (R$){n > 1 ? " total" : ""}<input className="sel" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} required style={{ width: 120 }} placeholder="0,00" /></label>
+      {gasto && <label>Categoria<select className="sel" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+        {CATS_GASTO.map((c) => <option key={c} value={c}>{infoCat(c).emoji} {curto(c)}</option>)}
+      </select></label>}
+      {gasto && <label>Parcelas<input className="sel" type="number" min={1} max={48} value={parcelas} onChange={(e) => setParcelas(e.target.value)} style={{ width: 70 }} /></label>}
+      <label className="check"><input type="checkbox" checked={outroMes} onChange={(e) => setOutroMes(e.target.checked)} /> {gasto ? "vem na fatura de outro mês" : "conta em outro mês"}</label>
+      {outroMes && <label>{gasto ? "Mês da fatura" : "Mês"}<input className="sel" type="month" value={competencia} required onChange={(e) => setCompetencia(e.target.value)} /></label>}
+      {n > 1 && v && <small className="sub" style={{ width: "100%" }}>{n}x de {brl(Math.floor(v / n))}, uma em cada mês a partir de {MESES_LONGOS[+competencia.slice(5, 7) - 1].toLowerCase()}/{competencia.slice(0, 4)}.</small>}
+      <div className="topo-acoes"><button className="btn" style={{ padding: "6px 14px" }} disabled={salvando}>{salvando ? "Salvando…" : "Salvar"}</button><button type="button" className="lnk" onClick={fechar}>fechar</button></div>
+    </form>
+  );
+}
+
+function CriarMetaDoAno({ tipo, ano, agir }: { tipo: "reserva" | "intermediaria"; ano: number; agir: (c: Record<string, unknown>) => Promise<unknown> }) {
   const [aberto, setAberto] = useState(false);
   const titulo = tipo === "reserva" ? `Minha meta de ${ano} ♡` : `Minha intermediária de ${ano}`;
   const novo = tipo === "reserva"
@@ -495,7 +563,7 @@ function CriarMetaDoAno({ tipo, ano, agir }: { tipo: "reserva" | "intermediaria"
   );
 }
 
-function NovaMeta({ ano, agir }: { ano: number; agir: (c: Record<string, unknown>) => Promise<void> }) {
+function NovaMeta({ ano, agir }: { ano: number; agir: (c: Record<string, unknown>) => Promise<unknown> }) {
   const [aberto, setAberto] = useState(false);
   return (
     <div className="nova-meta">
@@ -505,7 +573,7 @@ function NovaMeta({ ano, agir }: { ano: number; agir: (c: Record<string, unknown
   );
 }
 
-function Fixa({ f, competencia, agir }: { f: ReturnType<typeof statusFixos>[number]; competencia: string; agir: (c: Record<string, unknown>) => Promise<void> }) {
+function Fixa({ f, competencia, agir }: { f: ReturnType<typeof statusFixos>[number]; competencia: string; agir: (c: Record<string, unknown>) => Promise<unknown> }) {
   const [editando, setEditando] = useState(false);
   return (
     <div className="fx-bloco">
@@ -520,7 +588,7 @@ function Fixa({ f, competencia, agir }: { f: ReturnType<typeof statusFixos>[numb
   );
 }
 
-function FormFixa({ agir, conta, fechar }: { agir: (c: Record<string, unknown>) => Promise<void>; conta?: ReturnType<typeof statusFixos>[number]["conta"]; fechar?: () => void }) {
+function FormFixa({ agir, conta, fechar }: { agir: (c: Record<string, unknown>) => Promise<unknown>; conta?: ReturnType<typeof statusFixos>[number]["conta"]; fechar?: () => void }) {
   const [aberto, setAberto] = useState(Boolean(conta));
   const [nome, setNome] = useState(conta?.nome ?? "");
   const [categoria, setCategoria] = useState(conta?.categoria ?? "Moradia");

@@ -23,7 +23,7 @@ async function reduzir(f: File): Promise<Blob> {
 
 export function Ajustes(p: {
   previa: boolean; vapid: string | null; modoDiscreto: boolean; mascote: string | null; setMascote: (u: string | null) => void;
-  agir: (c: Record<string, unknown>) => Promise<void>; atualizar: () => void; avisar: (t: string, erro?: boolean) => void;
+  agir: (c: Record<string, unknown>) => Promise<unknown>; atualizar: () => void; avisar: (t: string, erro?: boolean) => void;
 }) {
   const [push, setPush] = useState<"carregando" | "sem-suporte" | "ativo" | "inativo" | "bloqueado">("carregando");
   const [ocupado, setOcupado] = useState(false);

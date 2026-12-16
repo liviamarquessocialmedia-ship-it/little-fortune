@@ -53,25 +53,49 @@ async function fechar(sb: SupabaseClient, id: string, resumo: string, passos: Pa
 export async function registrarLancamento(sb: SupabaseClient, a: {
   data: string; descricao: string; valorCentavos: number; tipo: TipoMov; categoria: string | null; subcategoria?: string | null;
   natureza?: "fixo" | "variavel" | null; essencial?: boolean | null;
+  /** Mês em que conta no painel (ex.: compra no cartão que vem na fatura do mês seguinte). Padrão: o mês da data. */
+  competencia?: string | null;
+  /** Compra parcelada: o valor total é dividido e cada parcela entra num mês seguido, a partir da competência. */
+  parcelas?: number | null;
 }, origem: Origem): Promise<Feito> {
   const data = validarData(a.data), v = validarValor(a.valorCentavos);
   if (!TIPOS.includes(a.tipo)) throw new Invalido("Tipo inválido.");
+  const comp0 = a.competencia ? validarCompetencia(a.competencia) : data.slice(0, 7);
+  const n = a.parcelas ?? 1;
+  if (!Number.isInteger(n) || n < 1 || n > 48) throw new Invalido("Número de parcelas inválido (de 1 a 48).");
+  if (n > 1 && a.tipo !== "despesa") throw new Invalido("Só gastos podem ser parcelados.");
+  if (v < n) throw new Invalido("Valor pequeno demais para tantas parcelas.");
   const opId = await abrir(sb, origem, "lançamento");
-  const l: Lancamento = {
-    id: "", data, competencia: data.slice(0, 7), fonte: "manual", conta: null, descricao: texto(a.descricao),
-    // manual: + é gasto (ou entrada, conforme o tipo); estorno e reembolso recebidos diminuem o consumo, então entram negativos
-    valorCentavos: a.tipo === "estorno" || a.tipo === "reembolso" ? -v : v,
-    tipo: a.tipo, categoria: a.categoria ? texto(a.categoria, 80) : null, subcategoria: a.subcategoria ? texto(a.subcategoria, 80) : null,
-    natureza: a.natureza ?? null, essencial: a.essencial ?? null, parcela: null, origem: origem === "chat" ? "Cerejinha" : "Digitado",
-    chave: `manual|${opId}|${Date.now()}`,
-  };
-  const r = (await ok(sb.from("lancamentos").insert(paraLanc(l, { operacao_id: opId })).select("id").single())) as { id: string };
+  const base = Math.floor(v / n), resto = v - base * n; // centavos que sobram vão para a 1ª parcela
+  const desc = texto(a.descricao);
+  const linhas = Array.from({ length: n }, (_, i) => {
+    const vi = base + (i === 0 ? resto : 0);
+    const l: Lancamento = {
+      id: "", data, competencia: somarMeses(comp0, i), fonte: "manual", conta: null, descricao: desc,
+      // manual: + é gasto (ou entrada, conforme o tipo); estorno e reembolso recebidos diminuem o consumo, então entram negativos
+      valorCentavos: a.tipo === "estorno" || a.tipo === "reembolso" ? -vi : vi,
+      tipo: a.tipo, categoria: a.categoria ? texto(a.categoria, 80) : null, subcategoria: a.subcategoria ? texto(a.subcategoria, 80) : null,
+      natureza: a.natureza ?? null, essencial: a.essencial ?? null, parcela: n > 1 ? `${i + 1}/${n}` : null,
+      origem: origem === "chat" ? "Cerejinha" : "Digitado", chave: `manual|${opId}|${i}`,
+    };
+    return paraLanc(l, { operacao_id: opId });
+  });
+  const r = (await ok(sb.from("lancamentos").insert(linhas).select("id"))) as { id: string }[];
   const ehEntrada = ["receita", "entrada_pessoas", "reembolso", "emprestimo_recebido"].includes(a.tipo);
+  const quando = comp0 !== data.slice(0, 7) ? ` (conta em ${mesAno(comp0)})` : "";
   const resumo = ehEntrada
-    ? `Entrada de ${brl(v)} registrada em ${dm(data)} (${l.descricao}).`
-    : `${brl(v)} em ${curto(l.categoria ?? "Outros")}${l.subcategoria ? " › " + l.subcategoria : ""}, dia ${dm(data)}.`;
-  await fechar(sb, opId, resumo, [{ acao: "apagar", tabela: "lancamentos", ids: [r.id] }]);
-  return { operacaoId: opId, resumo, competencia: l.competencia };
+    ? `Entrada de ${brl(v)} registrada em ${dm(data)} (${desc})${quando}.`
+    : n > 1
+      ? `${desc}: ${brl(v)} em ${n}x em ${curto(a.categoria ?? "Outros")}, de ${mesAno(comp0)} a ${mesAno(somarMeses(comp0, n - 1))}.`
+      : `${brl(v)} em ${curto(a.categoria ?? "Outros")}${a.subcategoria ? " › " + a.subcategoria : ""}, dia ${dm(data)}${quando}.`;
+  await fechar(sb, opId, resumo, [{ acao: "apagar", tabela: "lancamentos", ids: r.map((x) => x.id) }]);
+  return { operacaoId: opId, resumo, competencia: comp0 };
+}
+
+/** "2026-11" + 3 meses = "2027-02". */
+function somarMeses(comp: string, k: number): string {
+  const t = +comp.slice(0, 4) * 12 + (+comp.slice(5, 7) - 1) + k;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
 }
 
 export async function marcarFixo(sb: SupabaseClient, contaId: string, competencia: string, pago: boolean, origem: Origem): Promise<Feito> {

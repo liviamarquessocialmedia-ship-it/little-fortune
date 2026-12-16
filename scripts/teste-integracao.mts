@@ -126,6 +126,13 @@ confere("criar meta nova", e.metas.some((m) => m.nome === "Viagem" && m.tipo ===
 await op.desfazer(sa, nm.operacaoId);
 e = await carregarEstado(sa);
 confere("desfazer meta nova", !e.metas.some((m) => m.nome === "Viagem"));
+const pc = await op.registrarLancamento(sa, { data: "2026-12-10", descricao: "Tênis fictício", valorCentavos: 10000, tipo: "despesa", categoria: "Moda e compras pessoais", competencia: "2027-01", parcelas: 3 }, "manual");
+e = await carregarEstado(sa);
+const ps = e.lancamentos.filter((l) => l.descricao === "Tênis fictício").sort((x, y) => x.competencia.localeCompare(y.competencia));
+confere("parcelado em 3x a partir da fatura de jan/2027", ps.length === 3 && ps.map((l) => l.competencia).join() === "2027-01,2027-02,2027-03" && ps.reduce((t, l) => t + l.valorCentavos, 0) === 10000 && ps[0].valorCentavos === 3334 && ps[2].parcela === "3/3", pc.resumo);
+await op.desfazer(sa, pc.operacaoId);
+e = await carregarEstado(sa);
+confere("desfazer parcelado apaga as 3 parcelas", !e.lancamentos.some((l) => l.descricao === "Tênis fictício"));
 const r26 = await op.salvarMeta(sa, null, { nome: "Reserva 2026", alvoCentavos: 300000, prazo: "2026-12-31", tipo: "reserva" }, "manual");
 e = await carregarEstado(sa);
 const reservas = e.metas.filter((m) => m.tipo === "reserva");
